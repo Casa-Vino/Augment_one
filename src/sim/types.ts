@@ -22,6 +22,10 @@ export interface Augment {
   /** Research project id that unlocks this augment. Absent = available from the start. */
   research?: string;
   tags?: string[];
+  /** Extended mode: new technology that only arrives as a blueprint recovered by hacking. */
+  blueprint?: boolean;
+  /** A cost or quirk worth spelling out, shown on the fitting screen. */
+  sideEffect?: string;
 }
 
 export interface Synergy {
@@ -30,6 +34,16 @@ export interface Synergy {
   ids: string[];
   stats: Partial<Stats>;
   desc: string;
+  /** Behaviour the pairing unlocks, e.g. 'dodge'. */
+  tags?: string[];
+}
+
+/** Extended mode: what research and upgrades have done to one fitted augment. */
+export interface FittedMod {
+  /** Research quality multiplier: 0.8 flawed, 1 standard, 1.25 refined, 1.5 breakthrough. */
+  q: number;
+  /** Upgrade level, 1-5. */
+  lvl: number;
 }
 
 export interface Drugs {
@@ -66,8 +80,14 @@ export interface Agent {
   origin: 'founder' | 'recruit' | 'captive';
   /** Codename, for rival operatives. */
   codename?: string;
+  /** Rival operatives: which syndicate they work for. */
+  faction?: Faction;
   /** Extended mode: the city the agent is in. */
   location?: string;
+  /** Extended mode: second modules, in slots expanded by research. */
+  augments2?: Partial<Record<Slot, string>>;
+  /** Extended mode: quality and level per fitted augment, keyed by slot (or slot + '+' for a second module). */
+  mods?: Record<string, FittedMod>;
 }
 
 export interface Trait {
@@ -90,7 +110,9 @@ export interface Trait {
 }
 
 export type RulesOfEngagement = 'lethal' | 'nonlethal';
-export type RivalOrders = 'avoid' | 'capture' | 'eliminate';
+export type RivalOrders = 'avoid' | 'capture' | 'eliminate' | 'parley';
+export type ParleyStance = 'bribe' | 'appeal' | 'threaten';
+export type Faction = 'lantern' | 'choir';
 
 export type MissionType = 'infiltration' | 'assassination' | 'heist' | 'extraction';
 export type PhaseKind = 'stealth' | 'combat' | 'hack' | 'speed' | 'rival';
@@ -134,7 +156,8 @@ export type ReplayEvent =
   | { kind: 'sneak'; agent?: string }
   | { kind: 'alarm'; agent?: string }
   | { kind: 'hack'; agent: string; ok: boolean }
-  | { kind: 'rival'; event: 'appears' | 'hit' | 'avoided' | 'captured' | 'killed' | 'escaped'; agent?: string }
+  | { kind: 'rival'; event: 'appears' | 'hit' | 'avoided' | 'captured' | 'killed' | 'escaped' | 'talk' | 'deal'; agent?: string }
+  | { kind: 'blueprint'; agent: string }
   | { kind: 'exfil'; ok: boolean }
   | { kind: 'aftermath' };
 
@@ -171,7 +194,11 @@ export interface MissionResult {
   subdued: number;
   /** Paid on top of the fee because nobody died. */
   cleanBonus: number;
-  rivalOutcome?: 'avoided' | 'captured' | 'killed' | 'escaped';
+  rivalOutcome?: 'avoided' | 'captured' | 'killed' | 'escaped' | 'deal';
+  /** Extended mode: blueprints recovered by the squad's hackers (augment ids). */
+  blueprints?: string[];
+  /** Extended mode: credits paid out in a parley bribe. */
+  bribe?: number;
   /** The rival operative, if the team brought them home. */
   captive?: Agent;
 }

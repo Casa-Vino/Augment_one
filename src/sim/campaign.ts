@@ -3,13 +3,14 @@
 import { agentTraits, createAgent, derive, EMPTY_RECORD, needsDose } from './agent';
 import {
   AGENT_NAMES, AUGMENTS, AUGMENT_BY_ID, CAMPAIGN_LENGTH, CLEAN_BONUS_RATE, CLIENTS, HEAL_PER_TURN, MAX_CAPTIVES, MAX_ROSTER, MAX_SQUAD,
+  BLUEPRINT_POOL, CHOIR_CODENAMES, CHOIR_NAMES, EXPANSION_SLOTS, EXTENDED_RESEARCH, INVESTMENTS, MAX_LEVEL, QUALITIES, RESEARCH_CREDITS_PER_RP, type Investment, type ResearchProject,
   CITIES, CITIES_TO_WIN, CITY_BY_ID, CITY_CONTROL_DISTRICTS, cityOfRegion, CONDITIONS, CONTROL_AT, EXTENDED_LENGTH, HOME_CITY, LOSE_CONTROL_BELOW, SAFEHOUSE_COST, MISSIONS, PERSONALITIES, PRICES, REGIONS, REGION_BY_ID, RESEARCH, RIVAL_CODENAMES, RIVAL_NAMES, RIVAL_SYNDICATE, SLOTS,
   TARGET_SITES, TRAIT_BY_ID,
 } from './data';
 import { CLIENT_CODEX } from './lore';
 import { bondKey, bondLevel, resolveMission } from './mission';
 import { createRng, hashSeed, type Rng } from './rng';
-import type { Agent, Contract, Drugs, MissionResult, MissionType, RivalOrders, RulesOfEngagement, Slot } from './types';
+import type { Agent, Contract, Drugs, MissionResult, MissionType, ParleyStance, RivalOrders, RulesOfEngagement, Slot } from './types';
 
 export interface DebriefRecord {
   turn: number;
@@ -66,6 +67,12 @@ export interface CampaignState {
   mode: GameMode;
   /** Extended mode: cities where you can take contracts. */
   safehouses: string[];
+  /** Extended mode: research quality per augment (multiplier), set when its project completes. */
+  quality: Record<string, number>;
+  /** Extended mode: blueprints recovered by hacking and not yet researched (augment ids). */
+  blueprints: string[];
+  /** Extended mode: research results, newest last. */
+  researchLog: { project: string; quality: number; turn: number }[];
 }
 
 export type GameMode = 'casual' | 'extended';
@@ -79,6 +86,7 @@ export interface SquadOrder {
 export interface MissionOrders {
   rules: RulesOfEngagement;
   rivalOrders: RivalOrders;
+  parleyStance?: ParleyStance;
 }
 
 export type Outcome = { ok: true; state: CampaignState } | { ok: false; error: string };
@@ -114,6 +122,9 @@ export function newCampaign(seed: number, mode: GameMode = 'casual'): CampaignSt
     calyxTurn: 0,
     mode,
     safehouses: [HOME_CITY],
+    quality: {},
+    blueprints: [],
+    researchLog: [],
   };
   if (mode === 'extended') state.money = 8000;
   state.contracts = generateContracts(state);
@@ -124,9 +135,13 @@ export function newCampaign(seed: number, mode: GameMode = 'casual'): CampaignSt
 export function migrate(saved: unknown): CampaignState | null {
   const s = saved as Partial<CampaignState> & { version?: number };
   if (!s || typeof s !== 'object') return null;
-  if (s.version === 3) return { ...(s as CampaignState), mode: s.mode ?? 'casual', safehouses: s.safehouses ?? [HOME_CITY] };
+  if (s.version === 3) {
+    return { ...(s as CampaignState), mode: s.mode ?? 'casual', safehouses: s.safehouses ?? [HOME_CITY], quality: s.quality ?? {}, blueprints: s.blueprints ?? [], researchLog: s.researchLog ?? [] };
+  }
   if (s.version === 2) {
-    const v3: CampaignState = { ...(s as CampaignState), version: 3, influence: {}, owned: [], sleepers: [], news: [], calyxTurn: 0, mode: 'casual', safehouses: [HOME_CITY] };
+    const v3: CampaignState = {
+      ...(s as CampaignState), version: 3, influence: {}, owned: [], sleepers: [], news: [], calyxTurn: 0, mode: 'casual', safehouses: [HOME_CITY], quality: {}, blueprints: [], researchLog: [],
+    };
     v3.contracts = generateContracts(v3);
     return v3;
   }
@@ -147,11 +162,14 @@ export function migrate(saved: unknown): CampaignState | null {
   return migrate({ ...(s as CampaignState), version: 2, roster, history, standing: 0, bonds: {}, captives: [], codex: [], settings: { lore: true } });
 }
 
-function makeRival(rng: Rng, id: string, difficulty: number): Agent {
-  const agent = createAgent(id, rng.pick(RIVAL_NAMES), rng.pick(PERSONALITIES), 'captive');
-  agent.codename = rng.pick(RIVAL_CODENAMES);
+function makeRival(rng: Rng, id: string, difficulty: number, extended = false): Agent {
+  // Extended mode adds a second syndicate, the Ninth Choir.
+  const choir = extended && rng.chance(0.35);
+  const agent = createAgent(id, rng.pick(choir ? CHOIR_NAMES : RIVAL_NAMES), rng.pick(PERSONALITIES), 'captive');
+  agent.codename = rng.pick(choir ? CHOIR_CODENAMES : RIVAL_CODENAMES);
+  agent.faction = choir ? 'choir' : 'lantern';
   const maxTier = difficulty >= 3 ? 2 : 1;
-  const pool = AUGMENTS.filter((a) => a.tier <= maxTier && !a.id.startsWith('prosthetic'));
+  const pool = AUGMENTS.filter((a) => a.tier <= maxTier && !a.id.startsWith('prosthetic') && !a.blueprint);
   for (const slot of rng.shuffle(SLOTS).slice(0, Math.min(6, 1 + difficulty))) {
     const options = pool.filter((a) => a.slot === slot);
     if (options.length) agent.augments[slot] = rng.pick(options).id;
@@ -198,7 +216,7 @@ export function cityContracts(state: CampaignState, cityId: string): Contract[] 
     if (rng.chance(0.4)) contract.cleanBonus = Math.round((payout * CLEAN_BONUS_RATE) / 50) * 50;
     if (rng.chance(0.5)) contract.condition = rng.pick(conditions);
     const rivalChance = Math.min(0.6, 0.08 + state.turn * 0.015 + city.tier * 0.05 + (region.lantern ? 0.15 : 0));
-    if (state.turn > 1 && rng.chance(rivalChance)) contract.rival = makeRival(rng, `r${state.turn}${cityId}${i}`, difficulty);
+    if (state.turn > 1 && rng.chance(rivalChance)) contract.rival = makeRival(rng, `r${state.turn}${cityId}${i}`, difficulty, true);
     return contract;
   });
 }
@@ -218,6 +236,7 @@ export function toleranceBonus(state: CampaignState): number {
 
 export function isUnlocked(state: CampaignState, augId: string): boolean {
   const aug = AUGMENT_BY_ID.get(augId);
+  if (aug?.blueprint) return state.mode === 'extended' && state.research.includes(`bp-${augId}`);
   return !!aug && (!aug.research || state.research.includes(aug.research));
 }
 
@@ -244,16 +263,25 @@ function unlock(s: CampaignState, ...ids: string[]) {
   for (const id of ids) if (!s.codex.includes(id)) s.codex.push(id);
 }
 
-export function installAugment(state: CampaignState, agentId: string, augId: string): Outcome {
+export function installAugment(state: CampaignState, agentId: string, augId: string, secondary = false): Outcome {
   return edit(state, (s) => {
     const agent = s.roster.find((a) => a.id === agentId);
     const aug = AUGMENT_BY_ID.get(augId);
     if (!agent || agent.status !== 'active') return 'Agent not available.';
     if (!aug) return 'Unknown augment.';
     if (!isUnlocked(s, augId)) return 'Not researched yet.';
-    if (agent.augments[aug.slot] === augId) return 'Already installed.';
+    if (secondary && !hasExpansion(s, aug.slot)) return 'That slot has no second module yet.';
+    const other = secondary ? agent.augments[aug.slot] : agent.augments2?.[aug.slot];
+    if (other === augId) return 'Already fitted in this slot.';
+    if ((secondary ? agent.augments2?.[aug.slot] : agent.augments[aug.slot]) === augId) return 'Already installed.';
     if (s.money < aug.cost) return 'Not enough credits.';
     s.money -= aug.cost;
+    const key = secondary ? `${aug.slot}+` : aug.slot;
+    if (s.mode === 'extended') agent.mods = { ...agent.mods, [key]: { q: s.quality[augId] ?? 1, lvl: 1 } };
+    if (secondary) {
+      agent.augments2 = { ...agent.augments2, [aug.slot]: augId };
+      return;
+    }
     agent.augments[aug.slot] = augId;
     if (agent.missingLimbs.includes(aug.slot as 'arms' | 'legs')) {
       agent.missingLimbs = agent.missingLimbs.filter((l) => l !== aug.slot);
@@ -262,9 +290,15 @@ export function installAugment(state: CampaignState, agentId: string, augId: str
   });
 }
 
-export function removeAugment(state: CampaignState, agentId: string, slot: Slot): Outcome {
+export function removeAugment(state: CampaignState, agentId: string, slot: Slot, secondary = false): Outcome {
   return edit(state, (s) => {
     const agent = s.roster.find((a) => a.id === agentId);
+    if (secondary) {
+      if (!agent?.augments2?.[slot]) return 'Nothing to remove.';
+      delete agent.augments2[slot];
+      if (agent.mods) delete agent.mods[`${slot}+`];
+      return;
+    }
     if (!agent || !agent.augments[slot]) return 'Nothing to remove.';
     if (slot === 'arms' || slot === 'legs') return 'Removing a limb augment would leave the agent without the limb. Replace it instead.';
     delete agent.augments[slot];
@@ -285,7 +319,35 @@ export function recruit(state: CampaignState, cityId: string = HOME_CITY): Outco
   });
 }
 
-export function startResearch(state: CampaignState, projectId: string): Outcome {
+/** Extended mode: every project on offer, including one per recovered blueprint. */
+export function researchProjects(state: CampaignState): ResearchProject[] {
+  if (state.mode !== 'extended') return RESEARCH;
+  const blueprintProjects = state.blueprints.map((id) => {
+    const aug = AUGMENT_BY_ID.get(id)!;
+    return { id: `bp-${id}`, name: `Blueprint: ${aug.name}`, cost: 2 + aug.tier, desc: aug.desc };
+  });
+  return [...blueprintProjects, ...RESEARCH, ...EXTENDED_RESEARCH];
+}
+
+/** The augments a project brings to the shop (their quality is rolled when it completes). */
+export function projectUnlocks(projectId: string): string[] {
+  if (projectId.startsWith('bp-')) return [projectId.slice(3)];
+  return AUGMENTS.filter((a) => a.research === projectId).map((a) => a.id);
+}
+
+export function researchCost(project: ResearchProject, investment: Investment): { rp: number; credits: number } {
+  return {
+    rp: Math.max(1, Math.round(project.cost * investment.mult)),
+    credits: Math.round((project.cost * RESEARCH_CREDITS_PER_RP * investment.mult) / 50) * 50,
+  };
+}
+
+export function hasExpansion(state: CampaignState, slot: Slot): boolean {
+  return state.mode === 'extended' && Object.entries(EXPANSION_SLOTS).some(([id, s]) => s === slot && state.research.includes(id));
+}
+
+export function startResearch(state: CampaignState, projectId: string, investmentId: Investment['id'] = 'standard'): Outcome {
+  if (state.mode === 'extended') return startFundedResearch(state, projectId, investmentId);
   return edit(state, (s) => {
     const project = RESEARCH.find((r) => r.id === projectId);
     if (!project) return 'Unknown project.';
@@ -294,6 +356,62 @@ export function startResearch(state: CampaignState, projectId: string): Outcome 
     if (s.rp < project.cost) return 'Not enough research points.';
     s.rp -= project.cost;
     s.research.push(projectId);
+  });
+}
+
+/**
+ * Extended mode: research costs credits as well as RP, and the quality of the result is
+ * rolled. The more you invest, the better the odds of a refined or breakthrough result.
+ */
+function startFundedResearch(state: CampaignState, projectId: string, investmentId: Investment['id']): Outcome {
+  return edit(state, (s) => {
+    const project = researchProjects(s).find((r) => r.id === projectId);
+    const investment = INVESTMENTS.find((i) => i.id === investmentId);
+    if (!project || !investment) return 'Unknown project.';
+    if (s.research.includes(projectId)) return 'Already researched.';
+    if (project.requires && !s.research.includes(project.requires)) return 'Requires earlier research.';
+    const cost = researchCost(project, investment);
+    if (s.rp < cost.rp) return 'Not enough research points.';
+    if (s.money < cost.credits) return 'Not enough credits.';
+    s.rp -= cost.rp;
+    s.money -= cost.credits;
+    s.research.push(projectId);
+    const unlocks = projectUnlocks(projectId);
+    const roll = createRng(hashSeed(s.seed, 'research', projectId, s.turn)).next();
+    let acc = 0;
+    const index = investment.odds.findIndex((p) => (acc += p) >= roll);
+    const quality = QUALITIES[index < 0 ? 1 : index].mult;
+    for (const id of unlocks) s.quality[id] = quality;
+    if (projectId.startsWith('bp-')) s.blueprints = s.blueprints.filter((id) => id !== projectId.slice(3));
+    s.researchLog.push({ project: projectId, quality: unlocks.length ? quality : 1, turn: s.turn });
+  });
+}
+
+/** Extended mode: raise a fitted augment a level. Levels II-III need refinement research, IV-V advanced. */
+export function upgradeCost(augId: string, lvl: number): { credits: number; rp: number } {
+  const aug = AUGMENT_BY_ID.get(augId)!;
+  return { credits: Math.round((aug.cost * 0.4 * lvl) / 50) * 50, rp: lvl >= 3 ? 1 : 0 };
+}
+
+export function upgradeAugment(state: CampaignState, agentId: string, key: string): Outcome {
+  return edit(state, (s) => {
+    if (s.mode !== 'extended') return 'Only in the extended campaign.';
+    const agent = s.roster.find((a) => a.id === agentId);
+    if (!agent || agent.status !== 'active') return 'Agent not available.';
+    const slot = key.replace('+', '') as Slot;
+    const augId = key.endsWith('+') ? agent.augments2?.[slot] : agent.augments[slot];
+    if (!augId) return 'Nothing fitted there.';
+    const mod = agent.mods?.[key] ?? { q: s.quality[augId] ?? 1, lvl: 1 };
+    if (mod.lvl >= MAX_LEVEL) return 'Already at the highest level.';
+    const next = mod.lvl + 1;
+    if (next <= 3 && !s.research.includes('refine-1')) return 'Needs Augment refinement research.';
+    if (next >= 4 && !s.research.includes('refine-2')) return 'Needs Advanced refinement research.';
+    const cost = upgradeCost(augId, mod.lvl);
+    if (s.money < cost.credits) return 'Not enough credits.';
+    if (s.rp < cost.rp) return 'Not enough research points.';
+    s.money -= cost.credits;
+    s.rp -= cost.rp;
+    agent.mods = { ...agent.mods, [key]: { ...mod, lvl: next } };
   });
 }
 
@@ -478,6 +596,10 @@ export function deploy(state: CampaignState, contractId: string, squad: SquadOrd
       rules: orders.rules,
       rivalOrders: orders.rivalOrders,
       bonds: s.bonds,
+      extended: s.mode === 'extended',
+      blueprintPool: s.mode === 'extended' ? BLUEPRINT_POOL.filter((id) => !s.blueprints.includes(id) && !s.research.includes(`bp-${id}`)) : [],
+      parleyStance: orders.parleyStance,
+      funds: s.money,
     });
 
     const team: TeamNews = { traits: new Map(), steadied: [], bonds: new Map() };
@@ -521,6 +643,11 @@ export function deploy(state: CampaignState, contractId: string, squad: SquadOrd
       s.standing++;
       events.push('Word gets around that your people leave no bodies. Standing +1.');
     }
+    if (result.bribe) s.money -= result.bribe;
+    for (const id of result.blueprints ?? []) {
+      if (!s.blueprints.includes(id)) s.blueprints.push(id);
+      events.push(`Blueprint recovered: ${AUGMENT_BY_ID.get(id)!.name}. It is waiting in research.`);
+    }
     if (result.captive) {
       if (s.captives.length < MAX_CAPTIVES) {
         s.captives.push({ agent: result.captive, since: s.turn });
@@ -532,7 +659,8 @@ export function deploy(state: CampaignState, contractId: string, squad: SquadOrd
     }
 
     unlock(s, CLIENT_CODEX[contract.client]);
-    if (contract.rival) unlock(s, 'black-lantern');
+    if (contract.rival) unlock(s, contract.rival.faction === 'choir' ? 'choir' : 'black-lantern');
+    if (result.blueprints?.length) unlock(s, 'blueprints');
 
     const upkeep = weeklyCosts(s);
     s.money += result.payout + result.cleanBonus - upkeep;

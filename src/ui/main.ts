@@ -2,19 +2,21 @@ import './style.css';
 import { agentTraits, derive, malfunctionChance, NO_DRUGS, type Derived } from '../sim/agent';
 import {
   agentNeedsDose, bondName, burnChance, calyxStops, campaignLength, controlledCities, debriefCaptive, deploy, districtIncome, doseCost, installAugment, isFinished,
-  isUnlocked, livingAgents, migrate, newCampaign, offerPlace, openSafehouse, persuadeChance, placeSleeper, recallSleeper, recruit, releaseCaptive, removeAugment,
+  hasExpansion, isUnlocked, livingAgents, migrate, newCampaign, offerPlace, openSafehouse, researchCost, researchProjects, upgradeAugment, upgradeCost, persuadeChance, placeSleeper, recallSleeper, recruit, releaseCaptive, removeAugment,
   rest, runCalyx, score, setLore, startResearch, toleranceBonus, travel, weeklyCosts, type CampaignState, type GameMode, type MissionOrders, type SquadOrder,
 } from '../sim/campaign';
 import {
   AUGMENTS, CAMPAIGN_LENGTH, CITIES, CITIES_TO_WIN, CITY_BY_ID, CITY_CONTROL_DISTRICTS, cityOfRegion, CONDITIONS, CONTROL_AT, EXTENDED_LENGTH, HOME_CITY,
-  MAX_ROSTER, MAX_SQUAD, MISSIONS, PRICES, REGION_BY_ID, REGIONS, RESEARCH, RIVAL_SYNDICATE, SAFEHOUSE_COST, SLOT_LABELS, SLOTS, TRAITS, type Region,
+  FACTIONS, INVESTMENTS, MAX_LEVEL, MAX_ROSTER, MAX_SQUAD, MISSIONS, PRICES, qualityName, QUALITIES, REGION_BY_ID, REGIONS, RESEARCH, RIVAL_SYNDICATE, ROMAN,
+  SAFEHOUSE_COST, SLOT_LABELS, SLOTS, TRAITS, type Investment, type Region,
 } from '../sim/data';
 import { agentBio, AUGMENT_LORE, briefingLine, CODEX, rivalLine } from '../sim/lore';
-import { applyCondition, bondBonusFor, bondKey, bondLevel, missionPhases, resolveMission } from '../sim/mission';
+import { applyCondition, bondBonusFor, bondKey, bondLevel, bribeCost, missionPhases, parleyChance, resolveMission } from '../sim/mission';
 import { hashSeed } from '../sim/rng';
-import type { Agent, Augment, Contract, Drugs, PhaseKind, RivalOrders, RulesOfEngagement, Slot, Stat } from '../sim/types';
+import type { Agent, Augment, Contract, Drugs, ParleyStance, PhaseKind, RivalOrders, RulesOfEngagement, Slot, Stat } from '../sim/types';
 import { estimatePhases, powerRunsOutAt } from './odds';
 import { augmentPlate, bodyFigure } from './augart';
+import { mountFootage, type FootageController } from './footage';
 import { mountReplay, type ReplayController } from './replay';
 
 // --- State ------------------------------------------------------------------
@@ -26,7 +28,7 @@ const EXTENDED_SAVE_KEY = 'augment-extended-v1';
 type Screen =
   | { name: 'menu' }
   | { name: 'hq' }
-  | { name: 'agent'; agentId: string; slot?: Slot; inspect?: string }
+  | { name: 'agent'; agentId: string; slot?: string; inspect?: string }
   | { name: 'plan'; contractId: string }
   | { name: 'debrief'; index: number; instant: boolean }
   | { name: 'codex' }
@@ -37,6 +39,7 @@ let game: CampaignState = load('casual') ?? newCampaign(randomSeed());
 let screen: Screen = { name: 'menu' };
 let viewCity = HOME_CITY;
 let returnTo: Screen = { name: 'hq' };
+const investChoice = new Map<string, Investment['id']>();
 let squad = new Map<string, SquadOrder>();
 let missionOrders: MissionOrders = { rules: 'lethal', rivalOrders: 'avoid' };
 let toast: { text: string; bad: boolean } | null = null;
@@ -44,6 +47,8 @@ let versions: string[] = [];
 let selectedRegion: string | null = null;
 let calyx: { agentId: string; reached: number; result?: 'banked' | 'caught' } | null = null;
 let activeReplay: ReplayController | null = null;
+let activeFootage: FootageController | null = null;
+let debriefTab: 'reconstruction' | 'footage' = 'reconstruction';
 
 const app = document.getElementById('app')!;
 
@@ -337,10 +342,37 @@ function worldPanel() {
   </div>`;
 }
 
+/** Extended research: pick an investment, pay RP and credits, and the result's quality is rolled. */
+function fundedResearchList(finished: string | null): string {
+  const projects = researchProjects(game);
+  const qualityOf = (projectId: string) => game.researchLog.find((l) => l.project === projectId)?.quality;
+  return projects.map((p) => {
+    const done = game.research.includes(p.id);
+    const blocked = p.requires && !game.research.includes(p.requires);
+    const blueprint = p.id.startsWith('bp-');
+    if (done) {
+      const q = qualityOf(p.id);
+      return `<li class="done"><div><strong>${esc(p.name)}</strong></div><span class="tag good">${q && q !== 1 ? qualityName(q) : 'Done'}</span></li>`;
+    }
+    const inv = INVESTMENTS.find((i) => i.id === (investChoice.get(p.id) ?? 'standard'))!;
+    const cost = researchCost(p, inv);
+    const rolls = !['refine-1', 'refine-2'].includes(p.id) && !p.id.startsWith('expand-');
+    return `<li class="research-item ${blueprint ? 'blueprint' : ''}">
+      <div class="research-main">
+        <strong>${esc(p.name)}</strong>${blueprint ? ' <span class="tag cond">Blueprint</span>' : ''}
+        <p class="muted">${esc(p.desc)}${blocked ? ` Requires ${esc(researchProjects(game).find((x) => x.id === p.requires)?.name ?? '')}.` : ''}</p>
+        ${rolls ? `<div class="invest">${INVESTMENTS.map((i) => `<button class="${i.id === inv.id ? 'on' : ''}" data-action="invest" data-id="${p.id}" data-value="${i.id}">${i.name}</button>`).join('')}</div>
+          <div class="odds" title="Chance of each result">${QUALITIES.map((q, k) => `<span class="q-${q.id}" style="flex:${Math.max(0.02, inv.odds[k])}">${Math.round(inv.odds[k] * 100)}%</span>`).join('')}</div>` : ''}
+      </div>
+      <button data-action="research" data-id="${p.id}" ${finished || blocked || game.rp < cost.rp || game.money < cost.credits ? 'disabled' : ''}>${cost.rp} RP · ${cr(cost.credits)}</button>
+    </li>`;
+  }).join('') + (game.researchLog.length ? '' : '<p class="muted small">Flawed, standard, refined or breakthrough: the result scales the augment for good. Hack networks on missions to recover blueprints for new technology.</p>');
+}
+
 function hqView() {
   const living = livingAgents(game);
   const finished = isFinished(game);
-  const research = RESEARCH.map((r) => {
+  const research = game.mode === 'extended' ? fundedResearchList(finished) : RESEARCH.map((r) => {
     const done = game.research.includes(r.id);
     const blocked = r.requires && !game.research.includes(r.requires);
     return `<li class="${done ? 'done' : ''}">
@@ -389,7 +421,7 @@ function hqView() {
       </section>
       <section class="panel research">
         <h2>Research</h2>
-        <p class="muted small">Successful contracts earn research points: the threat level, +1 with no alarm, +1 for a non-lethal job with no deaths.</p>
+        <p class="muted small">Successful contracts earn research points: the threat level, +1 with no alarm, +1 for a non-lethal job with no deaths.${game.mode === 'extended' ? ' Research here also costs credits; invest more for better odds of a refined or breakthrough result.' : ''}</p>
         <ul class="list">${research}</ul>
       </section>
     </div>
@@ -398,9 +430,9 @@ function hqView() {
 }
 
 function footer() {
-  const older = versions.filter((v) => v !== 'v5');
+  const older = versions.filter((v) => v !== 'v6');
   return `<footer class="footer">
-    <span>Augment v5</span>
+    <span>Augment v6</span>
     ${older.length ? `<span>Earlier versions: ${older.map((v) => `<a href="./${v}/">${v}</a>`).join(' · ')}</span>` : ''}
     <span class="muted">On a phone: open this page, then “Add to Home Screen” or “Install app” to play it like an app, offline too.</span>
   </footer>`;
@@ -468,32 +500,39 @@ function plateFor(augId: string, size: number) {
   return augmentPlate(augId, AUGMENT_LORE[augId]?.model ?? '', { size, name: aug?.name });
 }
 
-function agentView(agentId: string, openSlot?: Slot, inspect?: string) {
+function agentView(agentId: string, openSlot?: string, inspect?: string) {
   const agent = game.roster.find((a) => a.id === agentId);
   if (!agent) return hqView();
   const d = agentDerived(agent);
   const over = d.load - d.tolerance;
   const phasesOfPower = d.drain ? Math.floor(d.energy / d.drain) : Infinity;
 
-  const slots = SLOTS.map((slot) => {
-    const id = agent.augments[slot];
+  const extended = game.mode === 'extended';
+  const slotRow = (slot: Slot, secondary: boolean) => {
+    const key = secondary ? `${slot}+` : slot;
+    const id = secondary ? agent.augments2?.[slot] : agent.augments[slot];
+    const otherId = secondary ? agent.augments[slot] : agent.augments2?.[slot];
     const aug = id ? AUGMENTS.find((a) => a.id === id) : undefined;
-    const missing = agent.missingLimbs.includes(slot as 'arms' | 'legs') && !id;
-    const open = openSlot === slot;
+    const missing = !secondary && agent.missingLimbs.includes(slot as 'arms' | 'legs') && !id;
+    const open = openSlot === key;
+    const mod = agent.mods?.[key];
     const options = open
-      ? AUGMENTS.filter((a) => a.slot === slot).map((a) => {
+      ? AUGMENTS.filter((a) => a.slot === slot && (extended || !a.blueprint) && (!secondary || !a.id.startsWith('prosthetic'))).map((a) => {
           const unlocked = isUnlocked(game, a.id);
           const installed = a.id === id;
-          const req = a.research ? RESEARCH.find((r) => r.id === a.research)?.name : '';
+          const req = a.blueprint ? 'Blueprint from a hack' : a.research ? `Research: ${RESEARCH.find((r) => r.id === a.research)?.name}` : '';
           const lore = AUGMENT_LORE[a.id];
           const inspecting = inspect === a.id;
-          const action = installed ? '' : unlocked ? `<button data-action="install" data-id="${a.id}" ${game.money < a.cost ? 'disabled' : ''}>Install ${cr(a.cost)}</button>` : `<span class="tag">Research: ${req}</span>`;
+          const q = extended ? game.quality[a.id] : undefined;
+          const action = installed ? '' : a.id === otherId ? '<span class="tag">In the other module</span>'
+            : unlocked ? `<button data-action="install" data-id="${a.id}" data-secondary="${secondary}" ${game.money < a.cost ? 'disabled' : ''}>Install ${cr(a.cost)}</button>` : `<span class="tag">${req}</span>`;
           return `<li class="option ${installed ? 'installed' : ''} ${unlocked ? '' : 'locked'} ${inspecting ? 'inspecting' : ''}">
             <button class="thumb" data-action="inspect" data-id="${a.id}" aria-label="${inspecting ? 'Close' : 'Inspect'} ${a.name}" aria-expanded="${inspecting}">${plateFor(a.id, inspecting ? 220 : 72)}</button>
             <div class="opt-main">
-              <div class="opt-title"><button class="link opt-name" data-action="inspect" data-id="${a.id}"><strong>${a.name}</strong></button><span class="tier">T${a.tier}</span></div>
+              <div class="opt-title"><button class="link opt-name" data-action="inspect" data-id="${a.id}"><strong>${a.name}</strong></button><span class="tier">T${a.tier}</span>${q && q !== 1 ? `<span class="tag q-tag q-${QUALITIES.find((x) => x.mult === q)?.id}">${qualityName(q)}</span>` : ''}</div>
               ${lore ? `<p class="maker">${esc(lore.maker)} · ${esc(lore.model)}</p>` : ''}
               <p class="muted">${inspecting && lore ? esc(lore.line) : a.desc}</p>
+              ${a.sideEffect ? `<p class="warn small">Side effect: ${esc(a.sideEffect)}</p>` : ''}
               <div class="chips">${installed ? '<span class="chip">Installed</span>' : deltaChips(agent, a)}</div>
               ${inspecting ? `<p class="mono small spec">LOAD ${a.load} · DRAIN ${a.drain}/PHASE · SIGNATURE ${signed(a.signature)}${a.energy ? ` · ENERGY +${a.energy}` : ''}</p>` : ''}
               <div class="opt-action">${action}</div>
@@ -501,22 +540,27 @@ function agentView(agentId: string, openSlot?: Slot, inspect?: string) {
           </li>`;
         }).join('')
       : '';
-    return `<div class="slot ${open ? 'open' : ''}">
+    const levelBadge = extended && aug && mod ? `<span class="lvl">${ROMAN[mod.lvl]}${mod.q !== 1 ? ` · ${qualityName(mod.q)}` : ''}</span>` : '';
+    const nextCost = extended && aug && mod && mod.lvl < MAX_LEVEL ? upgradeCost(aug.id, mod.lvl) : null;
+    const canUpgrade = nextCost && (mod!.lvl + 1 <= 3 ? game.research.includes('refine-1') : game.research.includes('refine-2'));
+    return `<div class="slot ${open ? 'open' : ''} ${secondary ? 'secondary' : ''}">
       <div class="slot-head">
-        <span class="slot-name">${aug ? `<span class="slot-thumb">${plateFor(aug.id, 40)}</span>` : ''}${SLOT_LABELS[slot]}</span>
-        <span class="slot-aug ${missing ? 'bad' : aug ? '' : 'muted'}">${aug ? aug.name : missing ? `Missing ${slot === 'arms' ? 'arm' : 'leg'}: fit a replacement` : 'Natural'}</span>
+        <span class="slot-name">${aug ? `<span class="slot-thumb">${plateFor(aug.id, 40)}</span>` : ''}${SLOT_LABELS[slot]}${secondary ? ' II' : ''}</span>
+        <span class="slot-aug ${missing ? 'bad' : aug ? '' : 'muted'}">${aug ? aug.name : missing ? `Missing ${slot === 'arms' ? 'arm' : 'leg'}: fit a replacement` : secondary ? 'Empty second module' : 'Natural'} ${levelBadge}</span>
         <span class="slot-actions">
-          ${aug && slot !== 'arms' && slot !== 'legs' ? `<button class="ghost" data-action="remove" data-slot="${slot}">Remove</button>` : ''}
-          <button data-action="toggle-slot" data-slot="${slot}">${open ? 'Close' : aug ? 'Swap' : 'Fit'}</button>
+          ${nextCost ? `<button class="ghost" data-action="upgrade" data-key="${key}" ${canUpgrade && game.money >= nextCost.credits && game.rp >= nextCost.rp ? '' : 'disabled'} title="${canUpgrade ? `Upgrade to level ${ROMAN[mod!.lvl + 1]}` : mod!.lvl + 1 <= 3 ? 'Needs Augment refinement research' : 'Needs Advanced refinement research'}">${ROMAN[mod!.lvl + 1]} · ${cr(nextCost.credits)}${nextCost.rp ? ` + ${nextCost.rp} RP` : ''}</button>` : ''}
+          ${aug && (secondary || (slot !== 'arms' && slot !== 'legs')) ? `<button class="ghost" data-action="remove" data-slot="${slot}" data-secondary="${secondary}">Remove</button>` : ''}
+          <button data-action="toggle-slot" data-slot="${key}">${open ? 'Close' : aug ? 'Swap' : 'Fit'}</button>
         </span>
       </div>
       ${open ? `<ul class="options">${options}</ul>` : ''}
     </div>`;
-  }).join('');
+  };
+  const slots = SLOTS.map((slot) => slotRow(slot, false) + (hasExpansion(game, slot) ? slotRow(slot, true) : '')).join('');
 
   const traits = agentTraits(agent);
   const preview = inspect ? AUGMENTS.find((a) => a.id === inspect) : undefined;
-  const previewAgent: Agent = preview ? { ...agent, augments: { ...agent.augments, [preview.slot]: preview.id } } : agent;
+  const previewAgent: Agent = preview && !openSlot?.endsWith('+') ? { ...agent, augments: { ...agent.augments, [preview.slot]: preview.id } } : agent;
 
   return `
   <main class="agent-screen">
@@ -528,7 +572,7 @@ function agentView(agentId: string, openSlot?: Slot, inspect?: string) {
       <section class="panel body">
         <h2>Body</h2>
         <div class="figure-wrap">
-          ${bodyFigure(previewAgent, { highlight: openSlot })}
+          ${bodyFigure(previewAgent, { highlight: openSlot?.replace('+', '') as Slot | undefined })}
           ${preview ? `<span class="preview-tag">PREVIEW · ${esc(preview.name.toUpperCase())}</span>` : ''}
         </div>
         <p class="muted small">Tap an augment's plate to inspect it and preview it on ${esc(agent.name)}. Swapping an augment destroys the old one. Lost limbs can only be fixed by fitting something in that slot.</p>
@@ -588,20 +632,31 @@ function forecast(contract: Contract, orders: SquadOrder[]): number {
   return wins / runs;
 }
 
-function rivalDossier(contract: Contract) {
+function rivalDossier(contract: Contract, team: Derived[]) {
   const rival = contract.rival;
   if (!rival) return '';
+  const extended = game.mode === 'extended';
+  const faction = FACTIONS[rival.faction ?? 'lantern'];
   const augs = Object.values(rival.augments).map((id) => AUGMENTS.find((a) => a.id === id)?.name).filter(Boolean);
   return `<div class="dossier">
     <h2>Rival operative</h2>
-    ${lore() ? `<p class="quote">${esc(rivalLine(rival))}</p>` : `<p><strong>${esc(rival.name)}</strong> “${esc(rival.codename ?? '')}”, ${RIVAL_SYNDICATE}.</p>`}
+    ${lore() ? `<p class="quote">${esc(rivalLine(rival))}</p>` : `<p><strong>${esc(rival.name)}</strong> “${esc(rival.codename ?? '')}”, ${faction.name}.</p>`}
+    ${extended ? `<p class="small"><span class="tag ${rival.faction === 'choir' ? 'cond' : 'warn'}">${faction.name}</span> <span class="muted">${faction.desc}</span></p>` : ''}
     <p class="muted small">Augments: ${augs.join(', ') || 'none'}. ${traitChips(rival)}</p>
-    ${segmented<RivalOrders>('rival', missionOrders.rivalOrders, [['avoid', 'Avoid'], ['capture', 'Capture'], ['eliminate', 'Eliminate']])}
+    ${segmented<RivalOrders>('rival', missionOrders.rivalOrders, [['avoid', 'Avoid'], ['capture', 'Capture'], ['eliminate', 'Eliminate'], ...(extended ? [['parley', 'Parley'] as [RivalOrders, string]] : [])])}
     <p class="muted small">${{
       avoid: 'Stay out of their way. If they spot the team, it comes to a fight anyway.',
       capture: 'Subdue them and carry them out. A captive can be released, debriefed, or recruited with their augments.',
       eliminate: `Remove them. Counts as a death, so no clean bonus.`,
+      parley: 'Talk first. Your best speaker opens; if it goes badly, it comes to a fight.',
     }[missionOrders.rivalOrders]}</p>
+    ${extended && missionOrders.rivalOrders === 'parley' ? `
+      ${segmented<ParleyStance>('stance', missionOrders.parleyStance ?? 'appeal', (['bribe', 'appeal', 'threaten'] as ParleyStance[]).map((st) => [st, `${st[0].toUpperCase()}${st.slice(1)} · ${pct(parleyChance(st, rival.faction ?? 'lantern', team, derive(rival), game.money, contract.difficulty))}`]))}
+      <p class="muted small">${{
+        bribe: `Offer ${cr(bribeCost(contract.difficulty))}, paid only if they accept.`,
+        appeal: 'Persuasion augments (empathy suite, synaptic mirror) help. The Choir may share a blueprint if won over.',
+        threaten: 'Depends on how dangerous your squad looks. If they call the bluff, they strike first.',
+      }[missionOrders.parleyStance ?? 'appeal']}</p>` : ''}
   </div>`;
 }
 
@@ -664,7 +719,7 @@ function planView(contractId: string) {
         <h2>Rules of engagement</h2>
         ${segmented<RulesOfEngagement>('rules', missionOrders.rules, [['lethal', 'Lethal'], ['nonlethal', 'Non-lethal']])}
         <p class="muted small">${missionOrders.rules === 'lethal' ? 'Guards who get in the way are killed.' : 'Guards are knocked out, never killed. Harder without non-lethal gear, but earns standing, extra research and any no-deaths bonus.'}</p>
-        ${rivalDossier(contract)}
+        ${rivalDossier(contract, team)}
         <h2>Squad <small class="muted">${squad.size}/${MAX_SQUAD}</small></h2>
         ${elsewhere ? `<p class="muted small">${elsewhere} ${elsewhere === 1 ? 'agent is' : 'agents are'} in other cities. Send people here from their agent screen.</p>` : ''}
         <div class="grid picks">${agents}</div>
@@ -702,7 +757,14 @@ function debriefView(index: number, instant: boolean) {
   <main class="debrief">
     <div class="crumbs"><button class="link" data-action="home">‹ HQ</button></div>
     <h1>Debrief · ${MISSIONS[contract.type].label}</h1>
-    <section class="panel replay">
+    ${game.mode === 'extended' ? `<div class="debrief-tabs">${segmented('tab', debriefTab, [['reconstruction', 'Reconstruction'], ['footage', 'Camera footage']])}</div>` : ''}
+    ${debriefTab === 'footage' && game.mode === 'extended' ? `<section class="panel replay">
+      <canvas id="footage-canvas" role="img" aria-label="Recovered camera footage of key moments. The text log below says the same."></canvas>
+      <div class="replay-bar">
+        <button data-action="footage-replay">Play again</button>
+        <p class="caption" id="footage-caption" aria-live="polite"></p>
+      </div>
+    </section>` : `<section class="panel replay">
       <canvas id="replay-canvas" role="img" aria-label="After-action reconstruction of the mission. The text log below says the same."></canvas>
       <div class="replay-bar">
         <button data-action="replay-toggle" id="replay-toggle">${instant ? 'Play' : 'Pause'}</button>
@@ -711,7 +773,7 @@ function debriefView(index: number, instant: boolean) {
         <button class="ghost" data-action="skip">Skip to end</button>
         <p class="caption" id="replay-caption" aria-live="polite"></p>
       </div>
-    </section>
+    </section>`}
     <div class="two-col">
       <section class="panel log" id="replay-log">
         ${result.log.map((l, i) => `<p class="line ${l.tone} ${instant ? '' : 'pending'}" data-i="${i}">${esc(l.text)}</p>`).join('')}
@@ -794,6 +856,15 @@ function helpView() {
         <li><b>Casual</b> is the original: one city, ${CAMPAIGN_LENGTH} turns.</li>
         <li><b>Extended</b> spreads across four cities. Open safehouses to take a city's contracts, and send agents between them (a turn's travel). Contracts there can have site conditions: an EMP field kills powered augments, scanner gates beat skin augments, and crowds, rain and blackouts help stealth. Control ${CITY_CONTROL_DISTRICTS} districts of a city to hold it; hold ${CITIES_TO_WIN} cities within ${EXTENDED_LENGTH} turns to win.</li>
       </ul>
+      <h2>Research and technology (extended)</h2>
+      <ul>
+        <li><b>Funded research.</b> Projects cost credits as well as RP. Choose lean, standard, generous or lavish investment: more spent means better odds of a <i>refined</i> or <i>breakthrough</i> result, and the result scales that augment for good. Base technology never needs researching.</li>
+        <li><b>Blueprints.</b> When the squad cracks a system, every hacker on it combs the network for blueprints of new technology. Two hackers, twice the chances. Blueprints appear in research.</li>
+        <li><b>Levels and second modules.</b> Refinement research lets you upgrade fitted augments to levels II–V. Expansion research adds a second module to the neural, torso, optics or skin slot.</li>
+        <li><b>Complementary builds.</b> The titan frame and riot-plate arms draw enemy fire. Pair them with kinetic evasion or predictive optics and the shots mostly miss.</li>
+        <li><b>Parley.</b> Rival operatives can be talked to: bribe, appeal or threaten. Black Lantern can be bought; the Ninth Choir cannot, but may listen to an appeal.</li>
+        <li><b>Camera footage.</b> Extended debriefs add recovered camera footage of the mission's key moments beside the reconstruction.</li>
+      </ul>
       <h2>The city</h2>
       <ul>
         <li><b>Districts.</b> Every contract is in a district. Success builds influence there (more for clean work); failure loses some. At ${CONTROL_AT}% the district is yours and pays every turn.</li>
@@ -869,6 +940,14 @@ function onReplayStep(rec: CampaignState['history'][number], i: number) {
 function mountDebriefReplay() {
   if (screen.name !== 'debrief') return;
   const rec = game.history[screen.index];
+  const footage = document.getElementById('footage-canvas') as HTMLCanvasElement | null;
+  if (rec && footage) {
+    activeFootage = mountFootage(footage, rec.contract, rec.result.log, (text) => {
+      const caption = document.getElementById('footage-caption');
+      if (caption) caption.textContent = text;
+    });
+    return;
+  }
   const canvas = document.getElementById('replay-canvas') as HTMLCanvasElement | null;
   if (!rec || !canvas) return;
   const instant = screen.instant;
@@ -907,7 +986,7 @@ function menuView() {
     <nav class="menu-links" aria-label="More">
       <button class="link" data-action="codex">Codex</button>
       <button class="link" data-action="help">How to play</button>
-      ${versions.filter((v) => v !== 'v5').map((v) => `<a href="./${v}/">${v}</a>`).join('')}
+      ${versions.filter((v) => v !== 'v6').map((v) => `<a href="./${v}/">${v}</a>`).join('')}
     </nav>
   </main>`;
 }
@@ -927,6 +1006,8 @@ function travelPanel(agent: Agent) {
 function render() {
   activeReplay?.destroy();
   activeReplay = null;
+  activeFootage?.destroy();
+  activeFootage = null;
   if (screen.name === 'menu') {
     app.innerHTML = `${toast ? `<div class="toast ${toast.bad ? 'bad' : ''}" role="status">${esc(toast.text)}</div>` : ''}${menuView()}${footer()}`;
     return;
@@ -1000,7 +1081,7 @@ app.addEventListener('click', (event) => {
     case 'travel': apply(travel(game, id!, el.dataset.city!), 'On the way. They arrive next turn.'); break;
     case 'open-agent': return go({ name: 'agent', agentId: id! });
     case 'toggle-slot':
-      if (screen.name === 'agent') screen = { ...screen, slot: screen.slot === slot ? undefined : (slot as Slot), inspect: undefined };
+      if (screen.name === 'agent') screen = { ...screen, slot: screen.slot === slot ? undefined : slot, inspect: undefined };
       break;
     case 'inspect':
       if (screen.name === 'agent') screen = { ...screen, inspect: screen.inspect === id ? undefined : id };
@@ -1008,14 +1089,26 @@ app.addEventListener('click', (event) => {
     case 'install':
       if (screen.name === 'agent') {
         const aug = AUGMENTS.find((a) => a.id === id);
-        if (apply(installAugment(game, screen.agentId, id!), `${aug?.name} installed.`)) screen = { ...screen, slot: undefined, inspect: undefined };
+        if (apply(installAugment(game, screen.agentId, id!, el.dataset.secondary === 'true'), `${aug?.name} installed.`)) screen = { ...screen, slot: undefined, inspect: undefined };
       }
       break;
     case 'remove':
-      if (screen.name === 'agent') apply(removeAugment(game, screen.agentId, slot as Slot), 'Augment removed.');
+      if (screen.name === 'agent') apply(removeAugment(game, screen.agentId, slot as Slot, el.dataset.secondary === 'true'), 'Augment removed.');
+      break;
+    case 'upgrade':
+      if (screen.name === 'agent') apply(upgradeAugment(game, screen.agentId, el.dataset.key!), 'Upgraded.');
+      break;
+    case 'invest':
+      investChoice.set(id!, value as Investment['id']);
       break;
     case 'recruit': apply(recruit(game, game.mode === 'extended' ? viewCity : undefined), 'New agent recruited.'); break;
-    case 'research': apply(startResearch(game, id!), 'Research complete.'); break;
+    case 'research': {
+      if (!apply(startResearch(game, id!, investChoice.get(id!) ?? 'standard'))) break;
+      const result = game.researchLog.at(-1);
+      const unlocksSomething = result && result.project === id && result.quality !== 1;
+      toast = { text: unlocksSomething ? `Research complete: ${qualityName(result.quality)} result.` : 'Research complete.', bad: !!unlocksSomething && result.quality < 1 };
+      break;
+    }
     case 'rest': apply(rest(game), 'The team lies low for a turn.'); break;
     case 'offer': {
       const { outcome, accepted } = offerPlace(game, id!);
@@ -1031,10 +1124,21 @@ app.addEventListener('click', (event) => {
     }
     case 'set-rules': missionOrders = { ...missionOrders, rules: value as RulesOfEngagement }; break;
     case 'set-rival': missionOrders = { ...missionOrders, rivalOrders: value as RivalOrders }; break;
+    case 'set-tab':
+      debriefTab = value as typeof debriefTab;
+      if (screen.name === 'debrief') screen = { ...screen, instant: true };
+      break;
+    case 'footage-replay':
+      activeFootage?.play();
+      return;
+    case 'set-stance': missionOrders = { ...missionOrders, parleyStance: value as ParleyStance }; break;
     case 'deploy':
+      debriefTab = 'reconstruction';
       if (apply(deploy(game, id!, [...squad.values()], missionOrders))) return go({ name: 'debrief', index: game.history.length - 1, instant: false });
       break;
-    case 'view-debrief': return go({ name: 'debrief', index: Number(index), instant: true });
+    case 'view-debrief':
+      debriefTab = 'reconstruction';
+      return go({ name: 'debrief', index: Number(index), instant: true });
     case 'skip':
       activeReplay?.toEnd();
       setToggleLabel();

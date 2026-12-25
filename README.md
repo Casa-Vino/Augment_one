@@ -30,6 +30,7 @@ Every finished version is kept on a `release/vN` branch. On each push to `main`,
 | v3 | City map of eight districts with influence and control; sleeper agents; the Night Market Calyx run; animated after-action replays in every debrief. |
 | v4 | Augment art: a technical plate for every augment with maker, model and lore; an anatomical body figure that shows every fitted augment, with live preview while inspecting. |
 | v5 | Main menu with two modes. **Casual** is the game as it was. **Extended campaign** (new): four cities on a world map, safehouses, travel between cities, site conditions (EMP, scanner gates, crowds, rain, blackout) and a 40-turn goal of holding three cities. |
+| v6 | Extended only: research costs credits as well as RP, with a quality roll (flawed to breakthrough) that improves with investment; hackers recover blueprints of new technology (more hackers, more chances); 12 blueprint augments; draw-fire and dodge pairings; augment levels II–V and second modules; parley with rivals (bribe, appeal, threaten) and a second rival syndicate, the Ninth Choir; camera-footage cutscenes in the debrief. |
 
 ## How it plays
 

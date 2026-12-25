@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createAgent, derive, malfunctionChance } from '../src/sim/agent';
-import { calyxStops, controlledCities, deploy, installAugment, isFinished, migrate, newCampaign, offerPlace, openSafehouse, placeSleeper, recallSleeper, rest, runCalyx, startResearch, travel } from '../src/sim/campaign';
+import { calyxStops, controlledCities, deploy, installAugment, isFinished, isUnlocked, migrate, newCampaign, offerPlace, openSafehouse, placeSleeper, recallSleeper, researchCost, researchProjects, rest, runCalyx, startResearch, travel, upgradeAugment } from '../src/sim/campaign';
+import { INVESTMENTS } from '../src/sim/data';
+import { fireWeight, parleyChance } from '../src/sim/mission';
 import { CITIES } from '../src/sim/data';
 import { resolveMission } from '../src/sim/mission';
 import { createRng } from '../src/sim/rng';
@@ -257,5 +259,108 @@ describe('v5: extended mode', () => {
     const contract: Contract = { id: 'e', type: 'infiltration', difficulty: 1, client: 'X', target: 'Y', payout: 1000, condition: 'emp' };
     const r = resolveMission({ contract, squad: [{ agent: withAugs({ skin: 'glass-shield' }), drugs: NONE, dosed: false }], toleranceBonus: 0, seed: 1 });
     expect(r.log.some((l) => l.text.startsWith('Site condition: EMP field'))).toBe(true);
+  });
+});
+
+describe('v6: research, blueprints, upgrades and rivals (extended)', () => {
+  it('casual research still costs RP only', () => {
+    const s = { ...newCampaign(40), rp: 3 };
+    const r = startResearch(s, 'torso-2');
+    expect(r.ok && r.state.money).toBe(s.money);
+  });
+
+  it('extended research costs credits too, and more investment costs more', () => {
+    const s = { ...newCampaign(41, 'extended'), rp: 20, money: 50000 };
+    const project = researchProjects(s).find((p) => p.id === 'torso-2')!;
+    const lean = researchCost(project, INVESTMENTS[0]);
+    const lavish = researchCost(project, INVESTMENTS[3]);
+    expect(lavish.credits).toBeGreaterThan(lean.credits);
+    const r = startResearch(s, 'torso-2', 'lavish');
+    if (!r.ok) throw new Error(r.error);
+    expect(r.state.money).toBe(s.money - lavish.credits);
+    expect([0.8, 1, 1.25, 1.5]).toContain(r.state.quality['titan-frame']);
+  });
+
+  it('lavish investment produces better quality on average than lean', () => {
+    const avg = (inv: 'lean' | 'lavish') => {
+      let sum = 0;
+      for (let seed = 0; seed < 200; seed++) {
+        const r = startResearch({ ...newCampaign(seed, 'extended'), rp: 20, money: 50000 }, 'torso-2', inv);
+        if (r.ok) sum += r.state.quality['titan-frame'];
+      }
+      return sum / 200;
+    };
+    expect(avg('lavish')).toBeGreaterThan(avg('lean') + 0.15);
+  });
+
+  it('blueprints become research projects that unlock new augments', () => {
+    const s = { ...newCampaign(42, 'extended'), rp: 20, money: 50000, blueprints: ['ghost-link'] };
+    expect(isUnlocked(s, 'ghost-link')).toBe(false);
+    const r = startResearch(s, 'bp-ghost-link');
+    if (!r.ok) throw new Error(r.error);
+    expect(isUnlocked(r.state, 'ghost-link')).toBe(true);
+    expect(r.state.blueprints).toEqual([]);
+    expect(isUnlocked({ ...r.state, mode: 'casual' }, 'ghost-link')).toBe(false);
+  });
+
+  it('more hackers recover more blueprints', () => {
+    const contract: Contract = { id: 'h', type: 'heist', difficulty: 1, client: 'X', target: 'Y', payout: 1000 };
+    const hacker = (id: string) => ({ agent: { ...withAugs({ neural: 'hack-interface' }), id }, drugs: NONE, dosed: false });
+    const plain = (id: string) => ({ agent: { ...withAugs({}), id }, drugs: NONE, dosed: false });
+    const count = (squad: ReturnType<typeof hacker>[]) => {
+      let n = 0;
+      for (let seed = 0; seed < 300; seed++) {
+        n += resolveMission({ contract, squad, toleranceBonus: 0, seed, extended: true, blueprintPool: ['ghost-link', 'drone-bay', 'faraday-mesh', 'grav-dampers'] }).blueprints?.length ?? 0;
+      }
+      return n;
+    };
+    expect(count([hacker('a'), hacker('b')])).toBeGreaterThan(count([hacker('a'), plain('b')]) * 1.4);
+  });
+
+  it('upgrades need refinement research and scale the augment', () => {
+    let s = { ...newCampaign(43, 'extended'), rp: 20, money: 50000 };
+    const id = s.roster[0].id;
+    const fitted = installAugment(s, id, 'cooling-loop');
+    if (!fitted.ok) throw new Error(fitted.error);
+    s = fitted.state;
+    expect(upgradeAugment(s, id, 'torso').ok).toBe(false);
+    const researched = startResearch(s, 'refine-1');
+    if (!researched.ok) throw new Error(researched.error);
+    const up = upgradeAugment(researched.state, id, 'torso');
+    if (!up.ok) throw new Error(up.error);
+    const agent = up.state.roster[0];
+    expect(agent.mods?.torso?.lvl).toBe(2);
+    expect(derive(agent).signature).toBeLessThan(derive(s.roster[0]).signature);
+  });
+
+  it('expansion research allows a second module in a slot', () => {
+    let s = { ...newCampaign(44, 'extended'), rp: 30, money: 50000 };
+    const id = s.roster[0].id;
+    for (const p of ['refine-1', 'expand-neural']) {
+      const r = startResearch(s, p);
+      if (!r.ok) throw new Error(r.error);
+      s = r.state;
+    }
+    for (const [aug, second] of [['reflex-booster', false], ['hack-interface', true]] as const) {
+      const r = installAugment(s, id, aug, second);
+      if (!r.ok) throw new Error(r.error);
+      s = r.state;
+    }
+    const d = derive(s.roster[0]);
+    expect(d.stats.tech).toBe(5 + 8);
+    expect(d.stats.combat).toBe(10 + 4);
+  });
+
+  it('a titan frame draws fire in extended mode only', () => {
+    const d = derive(withAugs({ torso: 'titan-frame' }));
+    expect(fireWeight(d, true)).toBeGreaterThan(fireWeight(d, false) + 30);
+  });
+
+  it('the Choir despise bribes and warm to appeals', () => {
+    const team = [derive(withAugs({}))];
+    const rival = derive(withAugs({}));
+    expect(parleyChance('bribe', 'choir', team, rival, 99999, 2)).toBeLessThan(parleyChance('bribe', 'lantern', team, rival, 99999, 2));
+    expect(parleyChance('appeal', 'choir', team, rival, 0, 2)).toBeGreaterThan(parleyChance('appeal', 'lantern', team, rival, 0, 2));
+    expect(parleyChance('bribe', 'lantern', team, rival, 0, 2)).toBe(0);
   });
 });

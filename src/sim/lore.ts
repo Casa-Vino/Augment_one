@@ -109,6 +109,26 @@ export const CODEX: CodexEntry[] = [
     ],
   },
   {
+    id: 'choir',
+    title: 'The Ninth Choir',
+    group: 'Syndicates',
+    locked: true,
+    body: [
+      'A syndicate of true believers who want the corporations gone, not just robbed. Smaller than Black Lantern, and far harder to buy.',
+      'Offer them money and they spit. Talk to them about what the work is for and some of them will listen. A few have walked away from a fight and left a blueprint behind.',
+    ],
+  },
+  {
+    id: 'blueprints',
+    title: 'Blueprints',
+    group: 'Field notes',
+    locked: true,
+    body: [
+      'Every corporate network is full of designs nobody was supposed to copy. A hacker in the system can lift one while the ICE is down; two hackers find twice as many.',
+      'A blueprint is only a starting point. Research turns it into something you can fit, and how much you invest decides how good it turns out.',
+    ],
+  },
+  {
     id: 'capture',
     title: 'Taking prisoners',
     group: 'Field notes',
@@ -210,4 +230,16 @@ export const AUGMENT_LORE: Record<string, AugmentLore> = {
   'glass-shield': { maker: 'Black market', model: 'Glass-shield, gen 3', line: 'A skin of light-bending cells that turns the wearer into a ripple. Drinks power like a thirsty child.' },
   'social-camo': { maker: 'Tessera Holdings', model: 'TH-SC5 Everyman', line: 'Shifts facial geometry and posture just enough that cameras and people fail to make a match.' },
   'toxin-filter': { maker: 'Kestrel Pharma', model: 'KP-TF2 Breathe', line: 'An epidermal mesh and lung filters that shrug off gas, smoke and most of what is in a combat drug.' },
+  'kinetic-evasion': { maker: 'Orchid Arms', model: 'OA-KE5 Sidestep', line: 'Three micro-thrusters per calf. Pairs beautifully with anything that makes people want to shoot you.' },
+  'predictive-optics': { maker: 'Aldane Security', model: 'AS-PO2 Foresight', line: 'Reads the twitch before the trigger. Wearers describe the world as running slightly late.' },
+  'nano-medics': { maker: 'Halcyon Biotech', model: 'HB-NM9 Mercy', line: 'A billion repair machines in the bloodstream. Halcyon’s legal team calls them “wellness companions”.' },
+  'drone-bay': { maker: 'Meridian Grid', model: 'MG-DB1 Kestrel', line: 'A chest-launched cover drone with a single sensor eye and very poor manners.' },
+  'ghost-link': { maker: 'Meridian Grid', model: 'MG-GL0 Phantom', line: 'Hack the room three doors down without ever touching the wire.' },
+  'faraday-mesh': { maker: 'Kestrel Pharma', model: 'KP-FM3 Quiet Room', line: 'A conductive lattice grown under the skin. EMP fields slide straight off.' },
+  'riot-plate-arms': { maker: 'Vantage Logistics', model: 'VL-RP6 Bulwark', line: 'Forearm shields that fold out into cover. Every gun in the room will find them.' },
+  'chromatophores': { maker: 'Tessera Holdings', model: 'TH-CH7 Chameleon', line: 'Pigment cells that copy the wall behind you. Your body will argue about it for weeks.' },
+  'berserker-gland': { maker: 'Black market', model: 'Unbranded adrenal pump', line: 'Floods the body with something that is not quite adrenaline. Nobody walks away from it feeling good.' },
+  'echo-locator': { maker: 'Aldane Security', model: 'AS-EL4 Bat', line: 'Forty-kilohertz chirps map the room in smoke, rain or perfect dark.' },
+  'grav-dampers': { maker: 'Black market', model: 'Gen-2 inertial dampers', line: 'Military dampers that make the wearer fast and silent, and drain cells like a leak.' },
+  'synaptic-mirror': { maker: 'Tessera Holdings', model: 'TH-SM2 Echo', line: 'Matches the cadence and vocabulary of whoever you are talking to. Rival operatives find it unsettling, then persuasive.' },
 };

@@ -1,10 +1,10 @@
 // Resolves a mission phase by phase from a seed, and writes the debrief as it goes.
 // The same contract, squad, orders and seed always produce the same result.
 import { derive, drugLoad, loudestSource, malfunctionChance, topSource, type Derived } from './agent';
-import { AUGMENT_BY_ID, BOND_LEVELS, CONDITIONS, MISSIONS, NONLETHAL_PENALTY, RIVAL_SYNDICATE } from './data';
+import { AUGMENT_BY_ID, BOND_LEVELS, BRIBE_BASE, CONDITIONS, FACTIONS, MISSIONS, NONLETHAL_PENALTY } from './data';
 import { createRng } from './rng';
 import type {
-  Agent, AgentOutcome, Contract, Drugs, Limb, LogLine, MissionResult, PhaseTemplate, ReplayEvent, RivalOrders, RulesOfEngagement,
+  Agent, AgentOutcome, Contract, Drugs, Limb, LogLine, MissionResult, ParleyStance, PhaseTemplate, ReplayEvent, RivalOrders, RulesOfEngagement,
 } from './types';
 
 export interface SquadMember {
@@ -22,6 +22,44 @@ export interface MissionInput {
   rivalOrders?: RivalOrders;
   /** Missions together per pair of agents, keyed by bondKey(). */
   bonds?: Record<string, number>;
+  /** Extended mode: decoys, dodging, drones, medics, remote hacks, blueprints and parleys. */
+  extended?: boolean;
+  /** Extended mode: augment ids that hackers can still recover as blueprints. */
+  blueprintPool?: string[];
+  parleyStance?: ParleyStance;
+  /** Credits available for a parley bribe. */
+  funds?: number;
+}
+
+/** Extended mode: how much harder an agent is to hit thanks to evasive augments and pairings. */
+export function dodgeBonus(d: Derived): number {
+  return (d.tags.has('evasive') ? 4 : 0) + (d.tags.has('dodge') ? 6 : 0);
+}
+
+/** Extended mode: how strongly an agent draws enemy fire. */
+export function fireWeight(d: Derived, extended: boolean): number {
+  return 10 + Math.max(0, d.signature) * 2 + (extended && d.tags.has('decoy') ? 40 : 0);
+}
+
+export function bribeCost(diff: number): number {
+  return BRIBE_BASE * diff;
+}
+
+/** Chance a parley works, by stance and the rival's syndicate. */
+export function parleyChance(stance: ParleyStance, faction: keyof typeof FACTIONS, team: Derived[], rival: Derived, funds: number, diff: number): number {
+  const likes = FACTIONS[faction].likes;
+  if (stance === 'bribe') {
+    if (funds < bribeCost(diff)) return 0;
+    return faction === 'choir' ? 0.15 : 0.8;
+  }
+  if (stance === 'appeal') {
+    const persuaders = team.filter((d) => d.tags.has('persuader')).length;
+    const negotiator = team.some((d) => d.tags.has('negotiator'));
+    return Math.min(0.9, 0.2 + persuaders * 0.2 + (negotiator ? 0.1 : 0) + (likes === 'appeal' ? 0.3 : 0));
+  }
+  const avg = team.reduce((sum, d) => sum + d.stats.combat, 0) / Math.max(1, team.length);
+  const menace = team.some((d) => d.tags.has('decoy')) ? 0.1 : 0;
+  return Math.max(0.05, Math.min(0.85, 0.3 + (avg - rival.stats.combat) / 30 + menace - (faction === 'choir' ? 0.1 : 0)));
 }
 
 interface Operative {
@@ -147,18 +185,31 @@ export function resolveMission(input: MissionInput): MissionResult {
 
   const squadIds = input.squad.map((m) => m.agent.id);
   const emp = contract.condition === 'emp';
+  const extended = !!input.extended;
+  // A Faraday mesh shrugs off the EMP field.
+  const hardened = (agent: Agent) => extended && derive(agent).tags.has('hardened');
+  const empHits = (agent: Agent) => emp && !hardened(agent);
   const deriveFor = (m: { agent: Agent; drugs: Drugs }, bondBonus: number, poweredDown = false) =>
     applyCondition(
-      derive(m.agent, { drugs: m.drugs, toleranceBonus: input.toleranceBonus, squadSize: input.squad.length, rules, bondBonus, poweredDown: poweredDown || emp }),
+      derive(m.agent, { drugs: m.drugs, toleranceBonus: input.toleranceBonus, squadSize: input.squad.length, rules, bondBonus, poweredDown: poweredDown || empHits(m.agent) }),
       m.agent,
       contract.condition,
     );
+  const blueprintPool = [...(input.blueprintPool ?? [])];
+  const blueprints: string[] = [];
+  let bribe = 0;
+  const recoverBlueprint = (o: Operative) => {
+    const pick = blueprintPool.splice(Math.floor(rng.next() * blueprintPool.length), 1)[0];
+    if (!pick) return;
+    blueprints.push(pick);
+    say(`${o.agent.name} pulled a blueprint off the network: ${AUGMENT_BY_ID.get(pick)!.name}.`, 'good', { kind: 'blueprint', agent: o.agent.id });
+  };
 
   const ops: Operative[] = input.squad.map((m) => {
     const bondBonus = bondBonusFor(m.agent.id, squadIds, input.bonds);
     const d = deriveFor(m, bondBonus);
     return {
-      agent: m.agent, drugs: m.drugs, dosed: m.dosed, d, bondBonus, hp: m.agent.hp, energy: d.energy, powered: !emp,
+      agent: m.agent, drugs: m.drugs, dosed: m.dosed, d, bondBonus, hp: m.agent.hp, energy: d.energy, powered: !empHits(m.agent),
       downed: false, stunned: false, rally: 0, kills: 0, subdued: 0, hacks: 0,
     };
   });
@@ -177,6 +228,7 @@ export function resolveMission(input: MissionInput): MissionResult {
   say(`${template.label}: ${contract.target}, for ${contract.client}.`, 'header');
   say(`Squad: ${ops.map((o) => o.agent.name).join(', ')}. Threat level ${diff}. ${lethal ? 'Lethal force authorised.' : 'Non-lethal: nobody dies today.'}`);
   if (contract.condition) say(`Site condition: ${CONDITIONS[contract.condition].name}. ${CONDITIONS[contract.condition].desc}`, contract.condition === 'emp' || contract.condition === 'scanners' ? 'bad' : 'info');
+  if (emp) for (const o of ops.filter((x) => hardened(x.agent))) say(`${o.agent.name}'s Faraday mesh soaked up the EMP. Their augments stay live.`, 'good');
   const bonded = ops.filter((o) => o.bondBonus > 0);
   if (bonded.length >= 2) say(`${listNames(bonded.map((o) => o.agent.name))} have worked together before, and it shows.`, 'good');
 
@@ -240,7 +292,7 @@ export function resolveMission(input: MissionInput): MissionResult {
         if (remaining <= 0) break;
         let hits = 0;
         // Fast agents get a second attempt per round.
-        const tries = o.d.stats.speed >= 18 ? 2 : 1;
+        const tries = (o.d.stats.speed >= 18 ? 2 : 1) + (extended && o.d.tags.has('drone') && o.powered ? 1 : 0);
         const dc = DC.shot(diff) + attackPenalty(o.d, rules);
         for (let s = 0; s < tries && remaining > 0; s++) {
           if (o.d.stats.combat + o.d.stats.perception / 3 + o.rally + rng.roll() >= dc) {
@@ -258,9 +310,12 @@ export function resolveMission(input: MissionInput): MissionResult {
         const targets = standing();
         if (!targets.length) break;
         // Loud agents draw fire.
-        const t = rng.weighted(targets, (o) => 10 + Math.max(0, o.d.signature) * 2);
-        const defence = 10 + t.d.stats.speed / 2 + t.d.stats.perception / 4;
-        if (DC.enemyAttack(diff) + rng.roll() < defence) continue;
+        const t = rng.weighted(targets, (o) => fireWeight(o.d, extended));
+        const defence = 10 + t.d.stats.speed / 2 + t.d.stats.perception / 4 + (extended ? dodgeBonus(t.d) : 0);
+        if (DC.enemyAttack(diff) + rng.roll() < defence) {
+          if (extended && t.d.tags.has('dodge') && rng.chance(0.25)) say(`${t.agent.name} drew the fire and slipped every shot.`, 'good');
+          continue;
+        }
         hurt(t, Math.max(4, DC.enemyDamage(diff) - t.d.stats.armor), 'a burst');
       }
     }
@@ -312,10 +367,18 @@ export function resolveMission(input: MissionInput): MissionResult {
       if (value - attempt * 3 + rng.roll() >= dc) {
         hacker.hacks++;
         say(`${hacker.agent.name} cracked it${src ? ` through their ${src}` : ' the hard way'}${attempt ? ' on a second attempt' : ''}.`, 'good', { kind: 'hack', agent: hacker.agent.id, ok: true });
+        // Every hacker on the squad combs the open network for blueprints.
+        if (extended) {
+          for (const o of team.filter((x) => x.d.tags.has('hacker'))) {
+            if (rng.chance(0.18 + o.d.stats.tech / 150)) recoverBlueprint(o);
+          }
+        }
         return true;
       }
       say(attempt === 0 ? `${hacker.agent.name}'s first attempt bounced off the ICE.` : `${hacker.agent.name} was locked out.`, 'bad', { kind: 'hack', agent: hacker.agent.id, ok: false });
-      if (!alarm && rng.chance(0.5)) {
+      if (extended && hacker.d.tags.has('remote')) {
+        say(`The ghost link kept ${hacker.agent.name} untraceable.`);
+      } else if (!alarm && rng.chance(0.5)) {
         alarm = true;
         say('The failed intrusion tripped a security trace. Alarm raised.', 'bad', { kind: 'alarm' });
       }
@@ -328,7 +391,45 @@ export function resolveMission(input: MissionInput): MissionResult {
     const rd = derive(rival, {});
     const tag = `“${rival.codename}”`;
     let orders = input.rivalOrders ?? 'avoid';
-    say(`${rival.name} (${tag}) of ${RIVAL_SYNDICATE} is working the same building.`, 'info', { kind: 'rival', event: 'appears' });
+    const faction = rival.faction ?? 'lantern';
+    const group = FACTIONS[faction].name;
+    say(`${rival.name} (${tag}) of ${group} is working the same building.`, 'info', { kind: 'rival', event: 'appears' });
+
+    if (orders === 'parley' && extended) {
+      const stance = input.parleyStance ?? 'appeal';
+      const team = standing();
+      const speaker = team.reduce((a, b) => (Number(b.d.tags.has('persuader')) * 10 + b.d.stats.tech > Number(a.d.tags.has('persuader')) * 10 + a.d.stats.tech ? b : a));
+      const chance = parleyChance(stance, faction, team.map((o) => o.d), rd, input.funds ?? 0, diff);
+      const opener = {
+        bribe: `${speaker.agent.name} held up a credit chit. “Same building, different jobs. This makes it easier to forget each other.”`,
+        appeal: `${speaker.agent.name} lowered their weapon. “Nobody in this building is paying either of us enough to die here.”`,
+        threaten: `${speaker.agent.name} stepped into the light, the squad fanned out behind. “Walk away now, while walking is still an option.”`,
+      }[stance];
+      say(opener, 'info', { kind: 'rival', event: 'talk', agent: speaker.agent.id });
+      if (rng.chance(chance)) {
+        rivalOutcome = 'deal';
+        if (stance === 'bribe') bribe = bribeCost(diff);
+        const reply = {
+          lantern: { bribe: `${tag} pocketed the chit. “Pleasure doing business.”`, appeal: `${tag} shrugged. “Fair. I'm paid by the hour, not the body.”`, threaten: `${tag} counted the guns and backed off. “Another night, then.”` },
+          choir: { bribe: `${tag} took the money, with visible distaste. “For the cause, not for you.”`, appeal: `${tag} nodded slowly. “You sound like one of us. Take this; you'll make better use of it.”`, threaten: `${tag} raised both hands. “Martyrdom can wait.”` },
+        }[faction][stance];
+        say(reply, 'good', { kind: 'rival', event: 'deal' });
+        if (bribe) say(`The deal cost ¢${bribe.toLocaleString('en-GB')}.`);
+        if (faction === 'choir' && stance === 'appeal') recoverBlueprint(speaker);
+        return true;
+      }
+      const refusal = {
+        bribe: faction === 'choir' ? `${tag} spat on the chit. “We are not for sale.”` : (input.funds ?? 0) < bribeCost(diff) ? `${tag} laughed at the offer. “That's not even a down payment.”` : `${tag} weighed it, then shook their head. “Someone already paid me more.”`,
+        appeal: `${tag} was not moved. “Nice speech. Shame about the timing.”`,
+        threaten: `${tag} smiled. “I was hoping you'd say that.”`,
+      }[stance];
+      say(refusal, 'bad');
+      if (stance === 'threaten') {
+        const t = rng.weighted(team, (o) => fireWeight(o.d, extended));
+        hurt(t, Math.max(4, 10 + 4 * diff - t.d.stats.armor), tag);
+      }
+      orders = lethal ? 'eliminate' : 'capture';
+    }
 
     if (orders === 'avoid') {
       if (teamStealth(standing().map((o) => o.d)) + rng.roll() >= DC.stealth(diff) - 2) {
@@ -360,14 +461,14 @@ export function resolveMission(input: MissionInput): MissionResult {
         } else {
           o.kills++;
           rivalOutcome = 'killed';
-          say(`${o.agent.name} eliminated ${tag}. ${RIVAL_SYNDICATE} will notice the gap.`, 'good', { kind: 'rival', event: 'killed', agent: o.agent.id });
+          say(`${o.agent.name} eliminated ${tag}. ${group} will notice the gap.`, 'good', { kind: 'rival', event: 'killed', agent: o.agent.id });
         }
       }
       if (toughness <= 0) break;
       const targets = standing();
       if (!targets.length) break;
-      const t = rng.weighted(targets, (o) => 10 + Math.max(0, o.d.signature) * 2);
-      const defence = 10 + t.d.stats.speed / 2 + t.d.stats.perception / 4;
+      const t = rng.weighted(targets, (o) => fireWeight(o.d, extended));
+      const defence = 10 + t.d.stats.speed / 2 + t.d.stats.perception / 4 + (extended ? dodgeBonus(t.d) : 0);
       if (rd.stats.combat + rng.roll() >= defence) hurt(t, Math.max(4, 10 + 4 * diff - t.d.stats.armor), tag);
       else say(`${tag} missed ${t.agent.name}.`);
     }
@@ -455,8 +556,10 @@ export function resolveMission(input: MissionInput): MissionResult {
     if (o.downed) {
       if (anyStanding || rng.chance(0.4)) {
         say(anyStanding ? `${o.agent.name} was carried out alive.` : `A corporate clean-up crew recovered ${o.agent.name}, barely alive.`);
-        out.hp = 10;
-        if (rng.chance(0.35)) {
+        const medic = extended && ops.some((m) => m.d.tags.has('medic') && (m === o || !m.downed));
+        out.hp = medic ? 30 : 10;
+        if (medic) say(`Nano-medics stabilised ${o.agent.name} before anything had to come off.`, 'good');
+        if (!medic && rng.chance(0.35)) {
           const limb: Limb = o.agent.missingLimbs.includes('arms') ? 'legs' : o.agent.missingLimbs.includes('legs') ? 'arms' : rng.pick<Limb>(['arms', 'legs']);
           out.lostLimb = limb;
           say(`${o.agent.name} lost ${limb === 'arms' ? 'an arm' : 'a leg'}. Surgery can replace it.`, 'bad');
@@ -466,10 +569,15 @@ export function resolveMission(input: MissionInput): MissionResult {
         say(`${o.agent.name} did not come home.`, 'bad');
       }
     }
+    if (!out.kia && extended && o.d.tags.has('berserk')) {
+      out.crash += 15;
+      out.hp = Math.max(1, out.hp - 15);
+      say(`${o.agent.name}'s berserker gland burned out (−15 HP).`, 'bad');
+    }
     const load = drugLoad(o.drugs);
     if (!out.kia && load > 0) {
       const filter = o.d.tags.has('filter');
-      out.crash = filter ? load * 2 : load * 4;
+      out.crash += filter ? load * 2 : load * 4;
       if (load >= 6 && !filter && rng.chance(0.3)) {
         out.overdose = true;
         out.crash += 20;
@@ -494,7 +602,7 @@ export function resolveMission(input: MissionInput): MissionResult {
   else say('Contract failed. No payment.', 'bad');
   if (success && kills === 0) say(cleanBonus ? `Nobody died. The client added a ¢${cleanBonus.toLocaleString('en-GB')} bonus for discretion.` : 'Nobody died.', 'good');
 
-  return { success, compromised, log, outcomes, payout, rp, alarm, kills, subdued, cleanBonus, rivalOutcome, captive };
+  return { success, compromised, log, outcomes, payout, rp, alarm, kills, subdued, cleanBonus, rivalOutcome, captive, blueprints, bribe };
 }
 
 function listNames(names: string[], capitalise = false): string {

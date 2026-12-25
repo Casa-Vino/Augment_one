@@ -1,4 +1,4 @@
-import { AUGMENT_BY_ID, BASE_ENERGY, BASE_HP, BASE_STATS, BASE_TOLERANCE, SLOTS, SYNERGIES, TRAIT_BY_ID } from './data';
+import { AUGMENT_BY_ID, BASE_ENERGY, BASE_HP, BASE_STATS, BASE_TOLERANCE, LEVEL_STEP, SLOTS, SYNERGIES, TRAIT_BY_ID } from './data';
 import type { Agent, AgentRecord, Augment, Drugs, Limb, RulesOfEngagement, Stat, Stats, Synergy, Trait } from './types';
 
 export const NO_DRUGS: Drugs = { intelligence: 0, perception: 0, adrenaline: 0 };
@@ -48,11 +48,32 @@ export function agentTraits(agent: Agent): Trait[] {
   return (agent.traits ?? []).map((id) => TRAIT_BY_ID.get(id)).filter((t): t is Trait => !!t);
 }
 
+/** Every fitted augment with its key: the slot, or slot + '+' for a second module (extended mode). */
+export function fittedAugments(agent: Agent): { aug: Augment; key: string }[] {
+  const out: { aug: Augment; key: string }[] = [];
+  for (const slot of SLOTS) {
+    const first = agent.augments[slot] && AUGMENT_BY_ID.get(agent.augments[slot]!);
+    if (first) out.push({ aug: first, key: slot });
+    const second = agent.augments2?.[slot] && AUGMENT_BY_ID.get(agent.augments2[slot]!);
+    if (second) out.push({ aug: second, key: `${slot}+` });
+  }
+  return out;
+}
+
 export function installedAugments(agent: Agent): Augment[] {
-  return SLOTS.map((slot) => agent.augments[slot])
-    .filter((id): id is string => !!id)
-    .map((id) => AUGMENT_BY_ID.get(id)!)
-    .filter(Boolean);
+  return fittedAugments(agent).map((f) => f.aug);
+}
+
+/** How much research quality and upgrade level scale a fitted augment. 1 when untouched. */
+export function modScale(agent: Agent, key: string): number {
+  const mod = agent.mods?.[key];
+  return mod ? mod.q * (1 + LEVEL_STEP * (mod.lvl - 1)) : 1;
+}
+
+/** Extra rejection load from upgrades: a point at level III and another at V. */
+export function modLoad(agent: Agent, key: string): number {
+  const lvl = agent.mods?.[key]?.lvl ?? 1;
+  return (lvl >= 3 ? 1 : 0) + (lvl >= 5 ? 1 : 0);
 }
 
 function addStats(target: Stats, delta: Partial<Stats>, scale = 1) {
@@ -69,20 +90,28 @@ export function derive(agent: Agent, opts: DeriveOptions = {}): Derived {
   let load = 0;
   let signature = 0;
 
-  for (const aug of installed) {
-    load += aug.load;
-    energy += aug.energy ?? 0;
+  for (const { aug, key } of fittedAugments(agent)) {
+    const scale = modScale(agent, key);
+    load += aug.load + modLoad(agent, key);
+    energy += Math.round((aug.energy ?? 0) * scale);
     if (opts.poweredDown && aug.drain > 0) continue;
     active.push(aug);
     drain += aug.drain;
-    signature += aug.signature;
-    addStats(stats, aug.stats);
+    // Upgrades deepen a quiet augment's hush but never make a loud one louder.
+    signature += aug.signature < 0 ? Math.round(aug.signature * scale) : aug.signature;
+    for (const stat of Object.keys(aug.stats) as Stat[]) {
+      const v = aug.stats[stat] ?? 0;
+      stats[stat] += v > 0 ? Math.round(v * scale) : v;
+    }
     aug.tags?.forEach((t) => tags.add(t));
   }
 
   const activeIds = new Set(active.map((a) => a.id));
   const synergies = SYNERGIES.filter((s) => s.ids.every((id) => activeIds.has(id)));
-  for (const s of synergies) addStats(stats, s.stats);
+  for (const s of synergies) {
+    addStats(stats, s.stats);
+    s.tags?.forEach((t) => tags.add(t));
+  }
 
   for (const limb of agent.missingLimbs) {
     if (!agent.augments[limb]) addStats(stats, LIMB_PENALTIES[limb]);

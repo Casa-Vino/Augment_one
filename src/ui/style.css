@@ -334,6 +334,26 @@ button.card:hover { border-color: var(--gold); filter: none; }
 .tag.cond { color: #c08af0; border-color: rgba(192, 138, 240, 0.6); }
 .condition { display: flex; gap: 0.6rem; align-items: center; margin: 0.4rem 0; }
 
+/* v6: funded research, levels, second modules, parley, camera footage */
+.research-item { align-items: flex-start; }
+.research-item.blueprint { background: rgba(192, 138, 240, 0.05); }
+.research-main { flex: 1; min-width: 0; }
+.invest { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--gold-dim); margin: 0.35rem 0 0.25rem; }
+.invest button { background: transparent; color: var(--muted); border: none; border-radius: 0; padding: 0.15rem 0.55rem; font-size: 0.8rem; }
+.invest button + button { border-left: 1px solid var(--gold-dim); }
+.invest button.on { background: var(--gold); color: var(--bg); }
+.odds { display: flex; height: 14px; margin-top: 0.2rem; font-family: 'JetBrains Mono', monospace; font-size: 9px; line-height: 14px; overflow: hidden; border-radius: 2px; }
+.odds span { text-align: center; color: #0b0a08; overflow: hidden; white-space: nowrap; }
+.q-flawed { background: #b0574d; }
+.q-standard { background: #8a8172; }
+.q-refined { background: var(--gold); }
+.q-breakthrough { background: #7cc68a; }
+.tag.q-tag { color: #0b0a08; border: none; }
+.lvl { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--gold); margin-left: 0.35rem; }
+.slot.secondary { margin-left: 1rem; border-style: dashed; }
+.debrief-tabs { margin-bottom: 0.5rem; }
+#footage-canvas { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+
 @media (max-width: 860px) {
   .city-grid { grid-template-columns: 1fr; }
   .stop { grid-template-columns: 1fr 70px 44px; }

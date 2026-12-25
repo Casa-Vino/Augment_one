@@ -35,7 +35,7 @@ export const AUGMENTS: Augment[] = [
   { id: 'energy-converter', name: 'Energy converter', slot: 'torso', tier: 1, desc: 'Larger biocell bank for power-hungry builds.', stats: {}, drain: 0, load: 2, signature: 0, energy: 60, cost: 900 },
   { id: 'cooling-loop', name: 'Cooling loop', slot: 'torso', tier: 1, desc: 'Dumps implant heat. Quieter on thermal scanners.', stats: {}, drain: 0, load: 1, signature: -3, cost: 800 },
   { id: 'sedative-mist', name: 'Sedative mist', slot: 'torso', tier: 2, desc: 'Vents a fast-acting sedative in close quarters.', stats: { combat: 3 }, drain: 3, load: 2, signature: 0, cost: 1600, research: 'nonlethal-2', tags: ['nonlethal'] },
-  { id: 'titan-frame', name: 'Titan frame', slot: 'torso', tier: 2, desc: 'Full skeletal reinforcement. A walking tank.', stats: { armor: 13, speed: -2 }, drain: 0, load: 5, signature: 5, cost: 2600, research: 'torso-2' },
+  { id: 'titan-frame', name: 'Titan frame', slot: 'torso', tier: 2, desc: 'Full skeletal reinforcement. A walking tank. In the extended campaign it also draws enemy fire.', stats: { armor: 13, speed: -2 }, drain: 0, load: 5, signature: 5, cost: 2600, research: 'torso-2', tags: ['decoy'] },
 
   // Arms
   { id: 'strength-frame', name: 'Strength frame', slot: 'arms', tier: 1, desc: 'Hydraulic arms. Carries a downed teammate easily.', stats: { combat: 2, armor: 2 }, drain: 0, load: 2, signature: 1, cost: 900, tags: ['carry'] },
@@ -56,7 +56,24 @@ export const AUGMENTS: Augment[] = [
   { id: 'toxin-filter', name: 'Toxin filter', slot: 'skin', tier: 1, desc: 'Subdermal filters. Shrugs off gas and drugs.', stats: { armor: 3 }, drain: 0, load: 1, signature: 0, cost: 600, tags: ['filter'] },
 ];
 
+// Extended mode: new technology that arrives only as blueprints recovered by hacking.
+AUGMENTS.push(
+  { id: 'kinetic-evasion', name: 'Kinetic evasion', slot: 'legs', tier: 2, desc: 'Micro-thrusters in the calves jink the body sideways a split second before impact.', stats: { speed: 3 }, drain: 2, load: 2, signature: 1, cost: 1800, blueprint: true, tags: ['evasive'] },
+  { id: 'predictive-optics', name: 'Predictive optics', slot: 'optics', tier: 2, desc: 'Reads muzzle movement and trigger fingers. The wearer is already moving when the shot comes.', stats: { perception: 5 }, drain: 2, load: 2, signature: 0, cost: 1900, blueprint: true, tags: ['evasive'] },
+  { id: 'nano-medics', name: 'Nano-medic swarm', slot: 'torso', tier: 2, desc: 'Blood-borne repair swarms. Downed agents keep their limbs and heal faster.', stats: { armor: 2 }, drain: 1, load: 3, signature: 0, cost: 2200, blueprint: true, tags: ['medic'] },
+  { id: 'drone-bay', name: 'Drone bay', slot: 'torso', tier: 2, desc: 'A palm-sized drone that launches from the chest and flies cover.', stats: { perception: 3 }, drain: 3, load: 2, signature: 1, cost: 2400, blueprint: true, tags: ['drone'] },
+  { id: 'ghost-link', name: 'Ghost link', slot: 'neural', tier: 2, desc: 'A remote intrusion link. Hacks from three rooms away, and failed ones never trip a trace.', stats: { tech: 6 }, drain: 2, load: 2, signature: 0, cost: 2300, blueprint: true, tags: ['hacker', 'remote'] },
+  { id: 'faraday-mesh', name: 'Faraday mesh', slot: 'skin', tier: 2, desc: 'A conductive lattice under the skin. EMP fields wash straight past.', stats: { armor: 2 }, drain: 0, load: 1, signature: 0, cost: 1500, blueprint: true, tags: ['hardened'] },
+  { id: 'riot-plate-arms', name: 'Riot-plate arms', slot: 'arms', tier: 2, desc: 'Forearm shields that unfold into cover. Draws fire away from the squad.', stats: { armor: 6, combat: 1 }, drain: 0, load: 3, signature: 2, cost: 2000, blueprint: true, tags: ['decoy', 'carry'] },
+  { id: 'chromatophores', name: 'Adaptive chromatophores', slot: 'skin', tier: 2, desc: 'Skin cells that match their surroundings without a watt of power.', stats: { stealth: 7 }, drain: 0, load: 4, signature: -1, cost: 2100, blueprint: true, sideEffect: 'Heavy rejection load (4).' },
+  { id: 'berserker-gland', name: 'Berserker gland', slot: 'neural', tier: 3, desc: 'Black-market adrenal implant. Monstrous in a fight, ruinous afterwards.', stats: { combat: 10, speed: 2 }, drain: 0, load: 5, signature: 2, cost: 1800, blueprint: true, sideEffect: 'Costs 15 HP after every mission.', tags: ['berserk'] },
+  { id: 'echo-locator', name: 'Echo locator', slot: 'optics', tier: 2, desc: 'Ultrasonic mapping. Sees in smoke, rain and pitch dark alike.', stats: { perception: 4, stealth: 2 }, drain: 1, load: 2, signature: 0, cost: 1600, blueprint: true, tags: ['echo'] },
+  { id: 'grav-dampers', name: 'Grav dampers', slot: 'legs', tier: 2, desc: 'Inertial dampers: fast, silent and very hungry.', stats: { speed: 4, stealth: 4 }, drain: 3, load: 2, signature: -1, cost: 2200, blueprint: true },
+  { id: 'synaptic-mirror', name: 'Synaptic mirror', slot: 'neural', tier: 2, desc: 'Mirrors the speech patterns of whoever the wearer talks to. Built for negotiators.', stats: { tech: 2, perception: 2 }, drain: 1, load: 2, signature: 0, cost: 2000, blueprint: true, tags: ['persuader', 'negotiator'] },
+);
+
 export const AUGMENT_BY_ID = new Map(AUGMENTS.map((a) => [a.id, a]));
+export const BLUEPRINT_POOL = AUGMENTS.filter((a) => a.blueprint).map((a) => a.id);
 
 export const SYNERGIES: Synergy[] = [
   { id: 'locked-aim', name: 'Locked aim', ids: ['smart-targeting', 'recoil-dampers'], stats: { combat: 4 }, desc: 'Targeting overlay drives the stabilisers directly.' },
@@ -65,6 +82,9 @@ export const SYNERGIES: Synergy[] = [
   { id: 'cold-runner', name: 'Cold runner', ids: ['sprint-servos', 'cooling-loop'], stats: { stealth: 2 }, desc: 'The cooling loop silences the servo whine.' },
   { id: 'pressure-points', name: 'Pressure points', ids: ['smart-targeting', 'arc-gloves'], stats: { combat: 3 }, desc: 'The targeting overlay shows nerve clusters, not centre mass.' },
   { id: 'quiet-hands', name: 'Quiet hands', ids: ['arc-gloves', 'silent-stride'], stats: { stealth: 2, combat: 1 }, desc: 'Approach unheard, end it without a shot.' },
+  { id: 'bait-and-dodge', name: 'Bait and dodge', ids: ['titan-frame', 'kinetic-evasion'], stats: {}, tags: ['dodge'], desc: 'The frame draws every gun in the room; the legs make sure they miss.' },
+  { id: 'seen-it-coming', name: 'Seen it coming', ids: ['titan-frame', 'predictive-optics'], stats: { perception: 2 }, tags: ['dodge'], desc: 'Predictive optics call the shots aimed at the frame before they are fired.' },
+  { id: 'ghost-protocol', name: 'Ghost protocol', ids: ['ghost-link', 'faraday-mesh'], stats: { tech: 3 }, desc: 'A hardened remote link nobody can trace or jam.' },
   { id: 'bulk-breaks-cloak', name: 'Bulk breaks the cloak', ids: ['titan-frame', 'glass-shield'], stats: { stealth: -8 }, desc: 'The cloak cannot wrap a frame that large.' },
 ];
 
@@ -296,3 +316,61 @@ export const CONDITIONS: Record<ConditionId, { name: string; desc: string }> = {
 export const CONTROL_AT = 100;
 /** A controlled district is lost if influence falls below this. */
 export const LOSE_CONTROL_BELOW = 50;
+
+// --- v6: extended research, upgrades and rivals ---------------------------------
+
+/** Credits per research point when research costs funds as well (extended mode). */
+export const RESEARCH_CREDITS_PER_RP = 600;
+
+export interface Investment {
+  id: 'lean' | 'standard' | 'generous' | 'lavish';
+  name: string;
+  /** Multiplies both the RP and the credits a project costs. */
+  mult: number;
+  /** Chances of each quality: flawed, standard, refined, breakthrough. */
+  odds: [number, number, number, number];
+}
+
+export const INVESTMENTS: Investment[] = [
+  { id: 'lean', name: 'Lean', mult: 0.6, odds: [0.35, 0.5, 0.13, 0.02] },
+  { id: 'standard', name: 'Standard', mult: 1, odds: [0.15, 0.55, 0.25, 0.05] },
+  { id: 'generous', name: 'Generous', mult: 1.6, odds: [0.05, 0.4, 0.42, 0.13] },
+  { id: 'lavish', name: 'Lavish', mult: 2.5, odds: [0.02, 0.23, 0.5, 0.25] },
+];
+
+export const QUALITIES = [
+  { id: 'flawed', name: 'Flawed', mult: 0.8 },
+  { id: 'standard', name: 'Standard', mult: 1 },
+  { id: 'refined', name: 'Refined', mult: 1.25 },
+  { id: 'breakthrough', name: 'Breakthrough', mult: 1.5 },
+] as const;
+
+export function qualityName(mult: number): string {
+  return QUALITIES.find((q) => q.mult === mult)?.name ?? 'Standard';
+}
+
+/** Extended-only research: upgrade levels and second modules. No quality roll. */
+export const EXTENDED_RESEARCH: ResearchProject[] = [
+  { id: 'refine-1', name: 'Augment refinement', cost: 3, desc: 'Upgrade fitted augments to levels II and III.' },
+  { id: 'refine-2', name: 'Advanced refinement', cost: 5, desc: 'Upgrade fitted augments to levels IV and V.', requires: 'refine-1' },
+  { id: 'expand-neural', name: 'Neural expansion', cost: 5, desc: 'A second neural module per agent.', requires: 'refine-1' },
+  { id: 'expand-torso', name: 'Torso expansion', cost: 5, desc: 'A second torso module per agent.', requires: 'refine-1' },
+  { id: 'expand-skin', name: 'Skin expansion', cost: 4, desc: 'A second skin module per agent.', requires: 'refine-1' },
+  { id: 'expand-optics', name: 'Optic expansion', cost: 4, desc: 'A second optics module per agent.', requires: 'refine-1' },
+];
+
+export const EXPANSION_SLOTS: Record<string, Slot> = { 'expand-neural': 'neural', 'expand-torso': 'torso', 'expand-skin': 'skin', 'expand-optics': 'optics' };
+
+/** Each level above I adds this share of the augment's stats; levels III and V add a point of load. */
+export const LEVEL_STEP = 0.25;
+export const MAX_LEVEL = 5;
+export const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+
+export const FACTIONS = {
+  lantern: { name: 'Black Lantern', likes: 'bribe' as const, desc: 'Mercenary and well funded. Money talks; speeches do not.' },
+  choir: { name: 'The Ninth Choir', likes: 'appeal' as const, desc: 'True believers in a world without corporations. They listen to conviction and despise bribes.' },
+};
+
+export const CHOIR_CODENAMES = ['Psalm', 'Vigil', 'Ember', 'Cantor', 'Litany', 'Hymn', 'Matins', 'Verse'];
+export const CHOIR_NAMES = ['Sister Aleph', 'Brother Ode', 'Marta Lune', 'Tobias Crane', 'Ines Vardy', 'Caleb Morrow', 'Yara Solis', 'Petra Hale'];
+export const BRIBE_BASE = 600;

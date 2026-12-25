@@ -322,6 +322,108 @@ const ART: Record<string, Art> = {
       ${label(100, 186, 'IDENTITY: UNRESOLVED', 'middle', CY)}`;
   },
 
+  'kinetic-evasion': () => `${leg()}
+      ${[118, 132, 146].map((y) => `<rect x="114" y="${y}" width="12" height="8" rx="2" fill="${DK2}" stroke="${G}" stroke-width="1"/><polygon points="126,${y + 1} 138,${y + 4} 126,${y + 7}" fill="${CY}" opacity="0.8"/>`).join('')}
+      <path d="M40 120 C30 110 30 96 44 90 M52 140 C40 132 42 116 56 110" fill="none" stroke="${GD}" stroke-width="1" stroke-dasharray="3 3"/>
+      <path d="M150 60 l14 -8 l-4 14 z" fill="${CY}"/>
+      ${callout(126, 132, 150, 100, 'THRUSTER ×3')}
+      ${label(100, 198, 'LATERAL JINK 0.12 s', 'middle', CY)}`,
+
+  'predictive-optics': () => `
+      <path d="M24 100 C64 54 136 54 176 100 C136 146 64 146 24 100 Z" fill="${DK}" stroke="${GD}" stroke-width="1.5"/>
+      <circle cx="100" cy="100" r="30" fill="${DK2}" stroke="${CY}" stroke-width="1.4"/>
+      ${[0, 1, 2, 3].map((i) => `<circle cx="${100 + i * 9}" cy="${100 - i * 6}" r="${10 - i * 2}" fill="none" stroke="${CY}" stroke-width="1" opacity="${1 - i * 0.22}"/>`).join('')}
+      <path d="M100 100 L172 52" stroke="${RD}" stroke-width="1" stroke-dasharray="4 3"/>
+      <path d="M100 100 L176 74" stroke="${G}" stroke-width="1.2"/>
+      ${label(150, 44, 'SHOT +0.21 s', 'start', RD)}${label(150, 86, 'MOVE NOW', 'start', G)}
+      ${callout(80, 122, 50, 168, 'MUZZLE TRACKER')}`,
+
+  'nano-medics': () => {
+    const bots = Array.from({ length: 22 }, (_, i) => {
+      const x = 40 + ((i * 37) % 120);
+      const y = 50 + ((i * 53) % 100);
+      return `<circle cx="${x}" cy="${y}" r="3" fill="none" stroke="${CY}" stroke-width="1"/><circle cx="${x}" cy="${y}" r="1" fill="${CY}"/>`;
+    }).join('');
+    return `<path d="M20 100 C50 70 70 130 100 100 C130 70 150 130 180 100" fill="none" stroke="${RD}" stroke-width="10" opacity="0.35"/>
+      <path d="M20 100 C50 70 70 130 100 100 C130 70 150 130 180 100" fill="none" stroke="${RD}" stroke-width="1.5"/>
+      ${bots}
+      <rect x="86" y="150" width="28" height="28" rx="3" fill="${DK2}" stroke="${G}" stroke-width="1.3"/><path d="M100 156 V172 M92 164 H108" stroke="${G}" stroke-width="3"/>
+      ${label(100, 30, 'REPAIR SWARM · 10⁹ UNITS', 'middle', CY)}`;
+  },
+
+  'drone-bay': () => `
+      <path d="M40 150 L80 120 L120 120 L160 150 Z" fill="${DK}" stroke="${GD}" stroke-width="1.4"/>
+      <rect x="84" y="112" width="32" height="10" rx="2" fill="${DK2}" stroke="${G}"/>
+      <path d="M100 112 C96 90 92 74 100 58" fill="none" stroke="${GD}" stroke-dasharray="3 3"/>
+      <ellipse cx="100" cy="50" rx="22" ry="7" fill="${DK2}" stroke="${G}" stroke-width="1.4"/>
+      ${[[72, 42], [128, 42], [72, 58], [128, 58]].map(([x, y]) => `<line x1="100" y1="50" x2="${x}" y2="${y}" stroke="${G}" stroke-width="1.2"/><ellipse cx="${x}" cy="${y}" rx="10" ry="2.5" fill="none" stroke="${CY}" stroke-width="1"/>`).join('')}
+      <circle cx="100" cy="54" r="3" fill="${RD}"/>
+      <path d="M100 57 L70 100 M100 57 L130 100" stroke="${RD}" stroke-width="0.6" opacity="0.6"/>
+      ${label(100, 186, 'COVER DRONE · EXTRA SHOT', 'middle', G)}`,
+
+  'ghost-link': () => {
+    const rooms = [[30, 60], [80, 60], [130, 60]].map(([x, y]) => `<rect x="${x}" y="${y}" width="44" height="34" fill="none" stroke="${GD}" stroke-width="1"/>`).join('');
+    return `${rooms}
+      <circle cx="40" cy="140" r="12" fill="${DK2}" stroke="${G}" stroke-width="1.6"/><circle cx="40" cy="140" r="4" fill="${CY}"/>
+      ${[20, 34, 48].map((r, i) => `<path d="${arc(40, 140, r, -70, 10)}" fill="none" stroke="${CY}" stroke-width="1.1" opacity="${1 - i * 0.25}"/>`).join('')}
+      <path d="M52 134 C90 110 120 100 152 82" fill="none" stroke="${CY}" stroke-width="1" stroke-dasharray="2 4"/>
+      <rect x="146" y="70" width="20" height="16" fill="${DK2}" stroke="${CY}"/>
+      ${label(100, 186, 'RANGE 3 ROOMS · NO TRACE', 'middle', CY)}`;
+  },
+
+  'faraday-mesh': (id) => `
+      <clipPath id="fm-${id}"><circle cx="100" cy="100" r="62"/></clipPath>
+      <circle cx="100" cy="100" r="62" fill="${DK}" stroke="${GD}" stroke-width="1.4"/>
+      <g clip-path="url(#fm-${id})">${Array.from({ length: 16 }, (_, i) => `<line x1="${30 + i * 9}" y1="30" x2="${30 + i * 9}" y2="170" stroke="${G}" stroke-width="0.8"/><line x1="30" y1="${30 + i * 9}" x2="170" y2="${30 + i * 9}" stroke="${G}" stroke-width="0.8"/>`).join('')}</g>
+      ${[0, 1, 2].map((i) => `<polyline points="${170 + i * 6},${40 + i * 8} ${160 + i * 6},${52 + i * 8} ${168 + i * 6},${56 + i * 8} ${156 + i * 6},${70 + i * 8}" fill="none" stroke="${CY}" stroke-width="1.2"/>`).join('')}
+      <path d="M150 64 C170 90 170 120 150 140" fill="none" stroke="${CY}" stroke-width="1" stroke-dasharray="3 3"/>
+      ${label(100, 186, 'EMP ATTENUATION 60 dB', 'middle', G)}`,
+
+  'riot-plate-arms': () => `${forearm()}
+      <path d="M60 60 L130 54 L138 150 L64 156 Z" fill="${DK2}" fill-opacity="0.85" stroke="${G}" stroke-width="1.6"/>
+      <path d="M66 74 L132 68 M68 96 L134 90 M70 118 L136 112 M72 140 L137 134" stroke="${GD}" stroke-width="1"/>
+      ${bolt(66, 62)}${bolt(130, 56)}${bolt(70, 152)}${bolt(134, 146)}
+      <path d="M160 70 L150 80 M166 92 L152 96" stroke="${RD}" stroke-width="1.2"/>
+      ${label(100, 190, 'DRAWS FIRE · ARMOUR +6', 'middle', G)}`,
+
+  'chromatophores': () => {
+    const cells = Array.from({ length: 36 }, (_, i) => {
+      const x = 30 + (i % 6) * 24 + (Math.floor(i / 6) % 2 ? 12 : 0);
+      const y = 40 + Math.floor(i / 6) * 22;
+      const tones = ['#2a2418', '#1c1914', '#3a3222', '#14120e'];
+      return `<circle cx="${x}" cy="${y}" r="10" fill="${tones[(i * 7) % 4]}" stroke="${GD}" stroke-width="0.6"/>`;
+    }).join('');
+    return `${cells}<path d="M60 70 C90 60 120 90 150 70" fill="none" stroke="${CY}" stroke-width="0.8" stroke-dasharray="2 3"/>
+      ${label(100, 186, 'PASSIVE CAMOUFLAGE · LOAD 4', 'middle', RD)}`;
+  },
+
+  'berserker-gland': () => `
+      <ellipse cx="100" cy="96" rx="40" ry="30" fill="#3a1410" stroke="${RD}" stroke-width="1.6"/>
+      <ellipse cx="100" cy="96" rx="22" ry="15" fill="${RD}" opacity="0.6"/>
+      <path d="M60 96 C40 90 30 70 22 56 M140 96 C160 90 170 70 178 56 M100 126 V170" fill="none" stroke="${RD}" stroke-width="2"/>
+      ${[0, 1, 2].map((i) => `<path d="M${84 + i * 16} 64 l4 -12 l4 12" fill="none" stroke="${GL}" stroke-width="1.2"/>`).join('')}
+      ${label(100, 186, 'ADRENAL FLOOD · −15 HP AFTER', 'middle', RD)}
+      ${label(20, 30, 'BLACK MARKET', 'start', RD)}`,
+
+  'echo-locator': () => `
+      <path d="M24 100 C64 54 136 54 176 100 C136 146 64 146 24 100 Z" fill="${DK}" stroke="${GD}" stroke-width="1.5"/>
+      <circle cx="100" cy="100" r="20" fill="${DK2}" stroke="${G}" stroke-width="1.3"/><circle cx="100" cy="100" r="5" fill="${CY}"/>
+      ${[30, 44, 58, 72].map((r, i) => `<path d="${arc(100, 100, r, -40, 40)}" fill="none" stroke="${CY}" stroke-width="1.1" opacity="${1 - i * 0.2}"/>`).join('')}
+      <rect x="168" y="80" width="10" height="40" fill="${GD}"/>
+      ${label(30, 40, 'RAIN · SMOKE · DARK', 'start', CY)}${label(170, 160, '40 kHz', 'end', G)}`,
+
+  'grav-dampers': () => `${leg()}
+      ${[40, 70, 100, 130].map((y) => `<ellipse cx="100" cy="${y + 20}" rx="26" ry="5" fill="none" stroke="${CY}" stroke-width="1" opacity="0.7"/>`).join('')}
+      <rect x="84" y="174" width="32" height="6" fill="${CY}" opacity="0.6"/>
+      ${label(150, 40, 'INERTIA −62%', 'start', CY)}${label(150, 190, 'DRAIN 3', 'start', RD)}`,
+
+  'synaptic-mirror': () => `
+      <path d="M50 40 C72 32 92 46 94 66 L100 82 L94 86 L96 98 C94 104 88 106 86 108 L88 122 C80 130 66 134 50 138" fill="${DK}" stroke="${GD}" stroke-width="1.4"/>
+      <path d="M150 40 C128 32 108 46 106 66 L100 82 L106 86 L104 98 C106 104 112 106 114 108 L112 122 C120 130 134 134 150 138" fill="${DK}" stroke="${CY}" stroke-width="1.4" opacity="0.8"/>
+      <path d="M40 160 Q60 150 80 160 T120 160 T160 160" fill="none" stroke="${G}" stroke-width="1.3"/>
+      <path d="M40 172 Q60 162 80 172 T120 172 T160 172" fill="none" stroke="${CY}" stroke-width="1.3"/>
+      ${label(100, 194, 'SPEECH PATTERN MATCH 97%', 'middle', G)}`,
+
   'toxin-filter': () => {
     const lattice = Array.from({ length: 14 }, (_, i) => `<line x1="${10 + i * 14}" y1="96" x2="${24 + i * 14}" y2="112" stroke="${G}" stroke-width="1"/><line x1="${24 + i * 14}" y1="96" x2="${10 + i * 14}" y2="112" stroke="${G}" stroke-width="1"/>`).join('');
     const bad = [[30, 60], [58, 74], [86, 52], [120, 70], [150, 58], [176, 80], [44, 86], [136, 88]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="${RD}"/>`).join('');
